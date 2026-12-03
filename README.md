@@ -107,7 +107,11 @@ sed "s|HOME|$HOME|g" mac/dev.mise.wakepi-screenlock.plist > ~/Library/LaunchAgen
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.mise.wakepi-screenlock.plist
 ```
 
-ビルド済みの .app は Releases にもある (ad-hoc 署名。`xattr -dr com.apple.quarantine` が要る)。
+ビルド済みの .app は Releases にもある (ad-hoc 署名。手で展開したら `xattr -dr com.apple.quarantine` が要る)。mise なら:
+
+```toml
+"github:gw31415/wakepi" = { version = "0.2.1", strip_components = 0 }
+```
 
 初回だけ:
 - ログインパスワードを聞かれる → アプリ専用のキーチェーン項目に保存 (他のプログラムからは許可なしに読めない)
