@@ -1,20 +1,19 @@
 ---
 name: wake-mac
-description: ユーザーの Mac ({{MAC_NAME}}) で computer use をする前に、スリープ中かもしれない Mac を wakepi で起こす。Mac の画面操作・スクリーンショットを頼まれたが Mac が応答しない、またはスリープしていそうなときに使う。Mac 上で動いている Claude Code 自身の作業には使わない。
+description: ユーザーの Mac で computer use をする前に、スリープ中かもしれない Mac を wakepi で起こす。Mac の画面操作・スクリーンショットを頼まれたが Mac が応答しない、またはスリープしていそうなときに使う。Mac 上で動いている Claude Code 自身の作業には使わない。
 ---
 
 # wake-mac
 
-<!-- 雛形。{{MAC_NAME}} と {{VPS_NAME}} を書き換えてから zip にして Claude.ai に登録する (README 参照) -->
-
-Mac には USB キーボードとして Pi Zero W (wakepi) が挿してあり、VPS の `wake-mac` コマンドが Tailscale 越しに Pi へ Shift を 1 回押させて Mac を起こす。
+Mac には USB キーボードとして Pi Zero W (wakepi) が挿してあり、別のホストに置いた `wake-mac` コマンドが Tailscale 越しに Pi へ Shift を 1 回押させて Mac を起こす (https://github.com/gw31415/wakepi)。
 
 ## 起こす
 
 次のどちらかで `wake-mac` を実行する。成功すると `wake-mac: sent` と出る。
 
-- VPS ({{VPS_NAME}}) のシェルが使える (Claude Code を VPS で動かしている): `wake-mac`
-- 使えない (Claude.ai など): dev-session-mcp で **host-network** プロファイルを指定して `wake-mac` を実行する。isolated プロファイルでは名前解決できず失敗する。
+- `wake-mac` が入っているホストのシェルを使える (そのホストで Claude Code を動かしている): `wake-mac`
+- 使えない (Claude.ai など): そのホストにつながる MCP (dev-session-mcp など) で実行する。dev-session-mcp なら **host-network** プロファイルを指定する。isolated プロファイルでは名前解決できず失敗する。
+- どのホストに `wake-mac` があるか分からなければ、ユーザーに聞く。
 
 失敗したら (`ssh: …` や `failed to send key`)、Pi が Mac から外れているか Tailscale に出ていない。ユーザーに伝えて止める。何度も実行しない。
 

@@ -138,12 +138,12 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.mise.wakepi-screenlo
 
 ### 4. Claude から使う (任意)
 
-`skill/wake-mac/SKILL.md` は「computer use の前に Mac を起こす」スキルの雛形。`{{MAC_NAME}}` と `{{VPS_NAME}}` を書き換え、フォルダごと zip にして Claude.ai のスキルに登録する。Claude.ai に登録したスキルとコネクタ (dev-session-mcp) は Claude Code にも出てくるので、どちらからでも起こせる。
+このリポジトリは Claude のプラグインのマーケットプレイスになっている。スキル `wake-mac` (computer use の前に Mac を起こす) が入る。
 
-```sh
-mkdir -p /tmp/skill/wake-mac && sed -e 's/{{MAC_NAME}}/my-mac/g' -e 's/{{VPS_NAME}}/my-vps/g' skill/wake-mac/SKILL.md > /tmp/skill/wake-mac/SKILL.md
-(cd /tmp/skill && zip -r wake-mac.zip wake-mac)
-```
+- **Claude.ai**: Customize > Plugins > Add > Add marketplace に `gw31415/wakepi` を入れて、`wakepi` を入れる。Claude.ai で入れたプラグインは Claude Code にも同期される (`wakepi@synced`)。
+- **Claude Code だけ**: `/plugin marketplace add gw31415/wakepi` → `/plugin install wakepi@wakepi`
+
+`wake-mac` を置いたホストに Claude からつながる経路 (dev-session-mcp など) が要る。
 
 ## 設定
 
