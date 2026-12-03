@@ -110,7 +110,7 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.mise.wakepi-screenlo
 ビルド済みの .app は Releases にもある (ad-hoc 署名)。mise なら下のように入れて、/Applications に写して使う:
 
 ```toml
-"github:gw31415/wakepi" = { version = "0.3.1", strip_components = 0 }
+"github:gw31415/wakepi" = { version = "0.3.2", strip_components = 0 }
 ```
 
 > **/Applications に置く。** ほかの場所 (~/Applications も) だと、Dimble などのメニューバー管理アプリが何かを隠している間、macOS が wakepi のアイコンをバーから外す。
