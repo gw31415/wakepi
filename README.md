@@ -102,23 +102,26 @@ dev-session-mcp からは **host-network** プロファイルで `wake-mac` を�
 ### 3. Mac
 
 ```sh
-mac/build.sh                       # ~/.local/libexec/WakepiScreenlock.app
+mac/build.sh /Applications          # 署名を Developer ID にするなら WAKEPI_SIGN_IDENTITY を渡す
 sed "s|HOME|$HOME|g" mac/dev.mise.wakepi-screenlock.plist > ~/Library/LaunchAgents/dev.mise.wakepi-screenlock.plist
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.mise.wakepi-screenlock.plist
 ```
 
-ビルド済みの .app は Releases にもある (ad-hoc 署名。手で展開したら `xattr -dr com.apple.quarantine` が要る)。mise なら:
+ビルド済みの wakepi.app (Developer ID 署名) は Releases にもある。mise なら:
 
 ```toml
-"github:gw31415/wakepi" = { version = "0.2.1", strip_components = 0 }
+"github:gw31415/wakepi" = { version = "0.3.0", strip_components = 0 }   # これを /Applications に写して使う
 ```
+
+> **置き場所は /Applications。起動は launchd から open で。**
+> それ以外 (~/Applications も) だとメニューバーがアイコンの持ち主をパスで記録し、Dimble などが何かを隠している間 macOS がアイコンを外す。
+> 端末から起動すると、アイコンの持ち主がその端末アプリとして記録される。
 
 初回だけ:
 - ログインパスワードを聞かれる → アプリ専用のキーチェーン項目に保存 (他のプログラムからは許可なしに読めない)
 - 通知の許可
-- 作り直した後はキーチェーンの「常に許可」
 
-パスワードを消す: メニューの「保存したパスワードを削除」か `…/wakepi-screenlock forget`。
+パスワードを消す: メニューの「保存したパスワードを削除」か `/Applications/wakepi.app/Contents/MacOS/wakepi forget`。
 
 ## 設定
 
