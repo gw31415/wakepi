@@ -6,27 +6,15 @@
 	<string>dev.mise.wakepi-screenlock</string>
 	<key>CFBundleName</key>
 	<string>wakepi</string>
-	<key>CFBundleDisplayName</key>
-	<string>wakepi</string>
-	<!-- 実行ファイル名は CFBundleName と揃える。違うとメニューバーがアイコンを実行ファイル名で登録し、
-	     Dimble などが隠すときに macOS がアイコンを外す -->
 	<key>CFBundleExecutable</key>
-	<string>wakepi</string>
+	<string>wakepi-screenlock</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.3.0</string>
-	<key>CFBundleVersion</key>
-	<string>3</string>
+	<string>1.0</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
-	<key>LSMinimumSystemVersion</key>
-	<string>14.0</string>
 	<key>LSUIElement</key>
 	<true/>
-	<key>NSHighResolutionCapable</key>
-	<true/>
-	<key>NSPrincipalClass</key>
-	<string>NSApplication</string>
 </dict>
 </plist>

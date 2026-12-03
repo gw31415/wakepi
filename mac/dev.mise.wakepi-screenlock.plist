@@ -1,23 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- ~/Library/LaunchAgents/ に置き、HOME を自分のものに書き換えてから launchctl bootstrap gui/$(id -u) で読み込む。
-     open で LaunchServices 経由で起動する (実行ファイルを直接起動するとアプリとして扱われず、通知やメニューバーが崩れる)。
-     -W で終了まで待ち、KeepAlive に任せる -->
+<!-- ~/Library/LaunchAgents/ に置き、HOME を自分のものに書き換えてから launchctl bootstrap gui/$(id -u) で読み込む -->
 <plist version="1.0">
 <dict>
 	<key>Label</key>
 	<string>dev.mise.wakepi-screenlock</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>/usr/bin/open</string>
-		<string>-W</string>
-		<string>-g</string>
-		<string>-a</string>
-		<string>/Applications/wakepi.app</string>
-		<string>--stdout</string>
-		<string>HOME/Library/Logs/wakepi-screenlock.log</string>
-		<string>--stderr</string>
-		<string>HOME/Library/Logs/wakepi-screenlock.log</string>
+		<string>/Applications/WakepiScreenlock.app/Contents/MacOS/wakepi-screenlock</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>
@@ -25,5 +15,9 @@
 	<true/>
 	<key>ThrottleInterval</key>
 	<integer>30</integer>
+	<key>StandardOutPath</key>
+	<string>HOME/Library/Logs/wakepi-screenlock.log</string>
+	<key>StandardErrorPath</key>
+	<string>HOME/Library/Logs/wakepi-screenlock.log</string>
 </dict>
 </plist>

@@ -397,23 +397,11 @@ if CommandLine.arguments.dropFirst().first == "forget" {
     exit(0)
 }
 
-// ステータスバーのアイコンは起動処理が終わってから作る。app.run() より前に作ると、メニューバーが
-// アイコンを bundle ID ではなくプロセス名で登録し、Dimble などが隠すときに macOS がアイコンを外してしまう
-final class AppDelegate: NSObject, NSApplicationDelegate {
-    var controller: Controller?
-
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
-            if !granted { log("notifications not authorized") }
-        }
-        let c = Controller()
-        c.start()
-        controller = c
-    }
-}
-
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
-let delegate = AppDelegate()
-app.delegate = delegate
+UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
+    if !granted { log("notifications not authorized") }
+}
+let controller = Controller()
+controller.start()
 app.run()
