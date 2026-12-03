@@ -136,6 +136,15 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.mise.wakepi-screenlo
 
 パスワードを消す: メニューの「保存したパスワードを削除」か `/Applications/WakepiScreenlock.app/Contents/MacOS/wakepi-screenlock forget`。
 
+### 4. Claude から使う (任意)
+
+`skill/wake-mac/SKILL.md` は「computer use の前に Mac を起こす」スキルの雛形。`{{MAC_NAME}}` と `{{VPS_NAME}}` を書き換え、フォルダごと zip にして Claude.ai のスキルに登録する。Claude.ai に登録したスキルとコネクタ (dev-session-mcp) は Claude Code にも出てくるので、どちらからでも起こせる。
+
+```sh
+mkdir -p /tmp/skill/wake-mac && sed -e 's/{{MAC_NAME}}/my-mac/g' -e 's/{{VPS_NAME}}/my-vps/g' skill/wake-mac/SKILL.md > /tmp/skill/wake-mac/SKILL.md
+(cd /tmp/skill && zip -r wake-mac.zip wake-mac)
+```
+
 ## 設定
 
 環境ごとの値はコードに書かず、ここに置く。
