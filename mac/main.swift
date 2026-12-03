@@ -328,6 +328,15 @@ final class Controller {
         let r = IOHIDManagerOpen(hid, IOOptionBits(kIOHIDOptionsTypeNone))
         if r != kIOReturnSuccess { log("IOHIDManagerOpen failed: \(r)") }
 
+        // スリープ中は Pi の状態を読めない。起きた直後に「20 秒以上届いていない」と判定して一瞬「疎通失敗」に
+        // ならないよう、最後の状態を起きた時刻に受け取ったことにする (Pi は 5 秒ごとに送るので、すぐ上書きされる)
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self, let r = self.lastReport else { return }
+            log("system woke; restarting the status timeout")
+            self.lastReport = (r.state, Date())
+            self.evaluate()
+        }
+
         Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.evaluate() }
         evaluate()
     }
