@@ -1,0 +1,64 @@
+#!/usr/bin/python3
+# wakepi の状態を Mac に伝える。疎通判定のコマンド (/etc/wakepi/wakepi.conf の READY_CHECK、
+# 既定 /usr/local/sbin/wakepi-ready-check) を 5 秒ごとに実行し (終了コード 0 = 疎通 OK)、
+# 結果を /dev/hidg1 (ベンダー定義 HID) に 8 バイトで書く: [版=1, 状態, 番号, 0...]
+# 状態: 0=準備中 (起動から PREPARE_WINDOW 秒以内で、まだ一度も通っていない) 1=疎通 OK 2=失敗
+# Mac がスリープ中は読まれないので、書き込みは非ブロッキングで捨てる (この口は Mac を起こさない)。
+import errno, os, subprocess, time
+
+CONF = "/etc/wakepi/wakepi.conf"
+DEFAULT_CHECK = "/usr/local/sbin/wakepi-ready-check"
+DEV = "/dev/hidg1"
+INTERVAL = 5
+PREPARE_WINDOW = 180
+
+def uptime():
+    with open("/proc/uptime") as f:
+        return float(f.read().split()[0])
+
+def read_conf():
+    conf = {}
+    try:
+        with open(CONF) as f:
+            for line in f:
+                line = line.split("#", 1)[0].strip()
+                if "=" in line:
+                    k, v = line.split("=", 1)
+                    conf[k.strip()] = v.strip().strip('"\'')
+    except OSError:
+        pass
+    return conf
+
+CHECK = read_conf().get("READY_CHECK", DEFAULT_CHECK)
+
+def check():
+    try:
+        return subprocess.run([CHECK], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+def main():
+    ever_ok = False
+    seq = 0
+    fd = None
+    last = None
+    while True:
+        ok = check()
+        ever_ok |= ok
+        state = 1 if ok else (0 if not ever_ok and uptime() < PREPARE_WINDOW else 2)
+        if state != last:
+            print(f"state {last} -> {state}", flush=True)
+            last = state
+        seq = (seq + 1) % 256
+        try:
+            if fd is None:
+                fd = os.open(DEV, os.O_WRONLY | os.O_NONBLOCK)
+            os.write(fd, bytes([1, state, seq, 0, 0, 0, 0, 0]))
+        except OSError as e:
+            if e.errno not in (errno.EAGAIN, errno.EWOULDBLOCK):
+                if fd is not None:
+                    os.close(fd)
+                fd = None
+        time.sleep(INTERVAL)
+
+main()

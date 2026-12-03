@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- ~/Library/LaunchAgents/ に置き、HOME を自分のものに書き換えてから launchctl bootstrap gui/$(id -u) で読み込む -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>dev.mise.wakepi-screenlock</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>HOME/.local/libexec/WakepiScreenlock.app/Contents/MacOS/wakepi-screenlock</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>30</integer>
+	<key>StandardOutPath</key>
+	<string>HOME/Library/Logs/wakepi-screenlock.log</string>
+	<key>StandardErrorPath</key>
+	<string>HOME/Library/Logs/wakepi-screenlock.log</string>
+</dict>
+</plist>

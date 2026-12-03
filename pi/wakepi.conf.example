@@ -1,0 +1,3 @@
+# /etc/wakepi/wakepi.conf (KEY=VALUE。wakepi-ready-check と wakepi-status が読む)
+READY_TARGET=my-vps                              # Claude.ai から wake-mac を呼ぶホストの tailnet 名
+# READY_CHECK=/usr/local/sbin/wakepi-ready-check  # 疎通判定のコマンド (終了コード 0 = OK)

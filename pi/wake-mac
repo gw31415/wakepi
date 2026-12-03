@@ -1,0 +1,8 @@
+#!/bin/bash
+# Mac を起こす: 左 Shift を押して離す。
+# パッチ済み usb_f_hid の wakeup_on_write=1 により、書き込み時にスリープ中のホストへリモートウェイクを送る。
+set -e
+for r in '\x02\0\0\0\0\0\0\0' '\0\0\0\0\0\0\0\0'; do
+  timeout 5 bash -c "printf '$r' > /dev/hidg0" || { echo "wake-mac: failed to send key (Mac not connected?)" >&2; exit 1; }
+done
+echo "wake-mac: sent"

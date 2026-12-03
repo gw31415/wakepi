@@ -1,0 +1,16 @@
+#!/bin/sh
+# Tailscale 越しに wakepi (Mac に USB キーボードとして挿した Pi Zero W) へ入り、Mac をスリープから起こす。
+# Pi 側の authorized_keys でこの鍵は wake-mac しか実行できない。
+# 設定: /etc/wakepi/wake-mac.conf (例: vps/wake-mac.conf.example)。WAKEPI_CONF で別のファイルを指せる。
+# -F /dev/null: dev-session-mcp の bwrap (user namespace) 内では root 所有の /etc/ssh/ssh_config.d が
+# 所有者不明に見えて ssh が拒否するため、設定ファイルを読まない。
+set -eu
+conf=${WAKEPI_CONF:-/etc/wakepi/wake-mac.conf}
+[ -r "$conf" ] && . "$conf"
+: "${WAKEPI_HOST:=wakepi}"
+: "${WAKEPI_USER:?WAKEPI_USER を $conf に書く}"
+: "${WAKEPI_KEY:?WAKEPI_KEY を $conf に書く}"
+: "${WAKEPI_KNOWN_HOSTS:?WAKEPI_KNOWN_HOSTS を $conf に書く}"
+exec /usr/bin/ssh -F /dev/null -T -i "$WAKEPI_KEY" -o IdentitiesOnly=yes -o BatchMode=yes \
+  -o UserKnownHostsFile="$WAKEPI_KNOWN_HOSTS" -o StrictHostKeyChecking=yes \
+  -o ConnectTimeout=10 "$WAKEPI_USER@$WAKEPI_HOST"
