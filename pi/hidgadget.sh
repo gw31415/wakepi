@@ -5,17 +5,20 @@ modprobe libcomposite
 modprobe dwc2
 # 起動の早い段階で動くので、UDC (dwc2) が現れるまで待つ
 for _ in $(seq 1 100); do [ -n "$(ls /sys/class/udc 2>/dev/null)" ] && break; sleep 0.1; done
+# USB の ID と名前は /etc/wakepi/wakepi.conf で変えられる。Mac 側の defaults (usbVendorID など) と揃える
+[ -r /etc/wakepi/wakepi.conf ] && . /etc/wakepi/wakepi.conf
+: "${USB_VENDOR_ID:=0x1d6b}" "${USB_PRODUCT_ID:=0x0104}" "${USB_PRODUCT_NAME:=wakepi keyboard}"
 G=/sys/kernel/config/usb_gadget/wakepi
 [ -d $G ] && exit 0
 mkdir -p $G && cd $G
-echo 0x1d6b > idVendor   # Linux Foundation
-echo 0x0104 > idProduct  # Multifunction Composite Gadget
+echo "$USB_VENDOR_ID" > idVendor
+echo "$USB_PRODUCT_ID" > idProduct
 echo 0x0100 > bcdDevice
 echo 0x0200 > bcdUSB
 mkdir -p strings/0x409
 echo wakepi > strings/0x409/serialnumber
 echo wakepi > strings/0x409/manufacturer
-echo "wakepi keyboard" > strings/0x409/product
+echo "$USB_PRODUCT_NAME" > strings/0x409/product
 mkdir -p configs/c.1/strings/0x409
 echo "keyboard" > configs/c.1/strings/0x409/configuration
 echo 0xa0 > configs/c.1/bmAttributes   # bus powered + remote wakeup

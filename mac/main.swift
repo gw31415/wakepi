@@ -2,7 +2,7 @@
 // スリープ・ディスプレイオフ後の画面ロックを無効にする。Claude.ai から Pi 経由で Mac を起こしてすぐ computer use を使うため。
 //
 // 疎通の判定は Pi 側だけが知っている (Pi の /etc/wakepi/ready-check)。Pi は判定結果をベンダー定義の HID
-// (8 バイトの入力レポート: [版=1, 状態 0=準備中 1=疎通OK 2=失敗, 番号, 0...]) で 5 秒ごとに送り、
+// (8 バイトの入力レポート: [版=1, 状態 0=準備中 1=疎通OK 2=失敗, 番号, 起こした回数, 0...]) で 5 秒ごとに送り、
 // このアプリはそれを読むだけで、ネットワークや Tailscale のことは知らない。
 //
 // sysadminctl -screenLock は変更のたびにログインパスワードを求める (root でも Touch ID でも通らない)。
@@ -13,6 +13,7 @@
 import AppKit
 import IOKit
 import IOKit.hid
+import IOKit.pwr_mgt
 import IOKit.usb
 import UserNotifications
 
@@ -23,10 +24,11 @@ func seconds(_ key: String, _ fallback: TimeInterval) -> TimeInterval {
 }
 let keychainService = "dev.mise.wakepi-screenlock"
 let keychainAccount = NSUserName()
-// wakepi の USB ガジェット (Pi の /usr/local/sbin/hidgadget.sh)
-let vendorID = 0x1d6b
-let productID = 0x0104
-let productName = "wakepi keyboard"
+// wakepi の USB ガジェット。Pi の /etc/wakepi/wakepi.conf (USB_VENDOR_ID など) と揃える
+// (例: defaults write dev.mise.wakepi-screenlock usbProductID -int 260)
+let vendorID = settings.object(forKey: "usbVendorID") as? Int ?? 0x1d6b
+let productID = settings.object(forKey: "usbProductID") as? Int ?? 0x0104
+let productName = settings.string(forKey: "usbProductName") ?? "wakepi keyboard"
 let statusUsagePage = 0xFF00
 // 状態のレポートがこれより長く届かなければ、届いていないものとして扱う (Pi は 5 秒ごとに送る)
 let statusStale = seconds("statusStale", 20)
@@ -194,6 +196,113 @@ func applyLock(off lockOff: Bool, reason: String) -> Bool {
     return false
 }
 
+// MARK: - 画面を暗くする (wakepi が起こしたときだけ)
+
+// 遠隔で起こしたときは誰も見ていないので、液晶もバックライトも消す。computer use のスクリーンショットには影響しない。
+// - 液晶: ガンマテーブルをほぼ 0 にする。このプロセスが終わる (落ちる) と OS が自動で元に戻す
+// - バックライト: 輝度 0 (DisplayServices)。これは残るので、元の輝度を defaults に置いて起動時にも戻す
+// 人が来たら両方を戻す。入力監視の許可は使わず、macOS の電源アサーションで見分ける: 物理的な入力装置を触ると
+// WindowServer の UserIsActive アサーションが「…serviceID:<IORegistry の ID> …」に更新されるが、computer use
+// などの合成イベントは「…nxevent … process:<名前>」になり serviceID を持たない。物理装置のうち wakepi
+// (USB の VendorID/ProductID が一致するもの) は除く。
+// 予備として、輝度が 0 から変わったとき (輝度キーを押したとき) も戻す。
+let darkenOnRemoteWake = settings.object(forKey: "darkenOnRemoteWake") == nil || settings.bool(forKey: "darkenOnRemoteWake")
+
+final class Darkener {
+    private typealias GetBrightness = @convention(c) (CGDirectDisplayID, UnsafeMutablePointer<Float>) -> Int32
+    private typealias SetBrightness = @convention(c) (CGDirectDisplayID, Float) -> Int32
+    private let getBrightness: GetBrightness?
+    private let setBrightness: SetBrightness?
+    private var watch: Timer?
+    private let savedKey = "savedBrightness"
+
+    var isDark: Bool { settings.object(forKey: savedKey) != nil }
+
+    init() {
+        let h = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_NOW)
+        getBrightness = dlsym(h, "DisplayServicesGetBrightness").map { unsafeBitCast($0, to: GetBrightness.self) }
+        setBrightness = dlsym(h, "DisplayServicesSetBrightness").map { unsafeBitCast($0, to: SetBrightness.self) }
+        // 暗くしたまま落ちていたら、輝度を戻す (ガンマは OS が戻している)
+        if isDark { restore("left dark by a previous run") }
+    }
+
+    private func builtinDisplay() -> CGDirectDisplayID? {
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        var n: UInt32 = 0
+        CGGetOnlineDisplayList(16, &ids, &n)
+        return ids.prefix(Int(n)).first { CGDisplayIsBuiltin($0) != 0 }
+    }
+
+    private func brightness(_ d: CGDirectDisplayID) -> Float? {
+        var b: Float = -1
+        guard let getBrightness, getBrightness(d, &b) == 0 else { return nil }
+        return b
+    }
+
+    /// 物理的な入力装置による直近の操作 (アサーション名と更新時刻)。合成イベントや wakepi の操作なら nil
+    private func lastHumanActivity() -> (name: String, at: Date)? {
+        var out: Unmanaged<CFDictionary>?
+        guard IOPMCopyAssertionsByProcess(&out) == kIOReturnSuccess, let byPid = out?.takeRetainedValue() as? [AnyHashable: [[String: Any]]] else { return nil }
+        for list in byPid.values {
+            for a in list where a["AssertType"] as? String == "UserIsActive" {
+                guard let name = a["AssertName"] as? String, let id = serviceID(in: name), !isWakepi(id),
+                      let at = a["AssertTimeoutUpdateTime"] as? Date ?? a["AssertStartWhen"] as? Date else { continue }
+                return (name, at)
+            }
+        }
+        return nil
+    }
+
+    private func serviceID(in name: String) -> UInt64? {
+        guard let r = name.range(of: #"serviceID:([0-9a-fA-F]+)"#, options: .regularExpression) else { return nil }
+        return UInt64(name[r].dropFirst("serviceID:".count), radix: 16)
+    }
+
+    /// IORegistry の ID から装置をたどり、USB の VendorID/ProductID が wakepi のものか見る
+    private func isWakepi(_ id: UInt64) -> Bool {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IORegistryEntryIDMatching(id))
+        guard service != 0 else { return false }
+        defer { IOObjectRelease(service) }
+        func number(_ key: String) -> Int? {
+            IORegistryEntrySearchCFProperty(service, kIOServicePlane, key as CFString, kCFAllocatorDefault,
+                                            IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents)) as? Int
+        }
+        let v = number(kIOHIDVendorIDKey) ?? number("idVendor")
+        let p = number(kIOHIDProductIDKey) ?? number("idProduct")
+        return v == vendorID && p == productID
+    }
+
+    func darken() {
+        guard darkenOnRemoteWake, !isDark, let d = builtinDisplay(), let setBrightness, let b = brightness(d) else { return }
+        settings.set(b, forKey: savedKey)
+        // 全部 0 のテーブルは適用されないことがあるので、ほぼ 0 にする
+        let n = 256
+        let t = (0..<n).map { CGGammaValue($0) / CGGammaValue(n - 1) / 1024 }
+        CGSetDisplayTransferByTable(d, UInt32(n), t, t, t)
+        _ = setBrightness(d, 0)
+        log("darkened (remote wake); saved brightness \(b)")
+        let baseline = lastHumanActivity()
+        watch = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            if let h = self.lastHumanActivity(), h.name != baseline?.name || h.at != baseline?.at {
+                self.restore("touched: \(h.name)")
+            } else if let b = self.brightness(d), b > 0.001 {
+                self.restore("brightness changed to \(b)")
+            }
+        }
+    }
+
+    func restore(_ reason: String) {
+        guard isDark else { return }
+        watch?.invalidate(); watch = nil
+        CGDisplayRestoreColorSyncSettings()
+        let saved = settings.float(forKey: savedKey)
+        if let d = builtinDisplay(), let setBrightness { _ = setBrightness(d, saved) }
+        settings.removeObject(forKey: savedKey)
+        log("restored screen (\(reason)); brightness \(saved)")
+    }
+}
+
 // MARK: - 状態
 
 enum PiState: Equatable {
@@ -268,6 +377,11 @@ final class Controller {
 
     private var usbPresent = false
     private var lastReport: (state: UInt8, at: Date)?
+    private let darkener = Darkener()
+    // 状態レポートの 4 バイト目 (wakepi が起こした回数)。スリープ前の値と比べて、起きた理由を見分ける
+    private var lastWakeCount: UInt8?
+    private var wakeCountAtSleep: UInt8?
+    private var wakeCheckDeadline: Date?
     private var shown: PiState = .absent
     private var notReadySince: Date?
     // キャンセルされた向き。次に状態が変わるまで聞き直さない
@@ -330,8 +444,14 @@ final class Controller {
 
         // スリープ中は Pi の状態を読めない。起きた直後に「20 秒以上届いていない」と判定して一瞬「疎通失敗」に
         // ならないよう、最後の状態を起きた時刻に受け取ったことにする (Pi は 5 秒ごとに送るので、すぐ上書きされる)
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.wakeCountAtSleep = self?.lastWakeCount
+        }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-            guard let self, let r = self.lastReport else { return }
+            guard let self else { return }
+            // 起きた直後のレポートで起こした回数が増えていれば wakepi が起こした。Pi は増えたらすぐ送るので 10 秒待てば足りる
+            self.wakeCheckDeadline = Date().addingTimeInterval(10)
+            guard let r = self.lastReport else { return }
             log("system woke; restarting the status timeout")
             self.lastReport = (r.state, Date())
             self.evaluate()
@@ -348,8 +468,20 @@ final class Controller {
             guard length >= 3, report[0] == 1 else { return }
             let c = Unmanaged<Controller>.fromOpaque(ctx!).takeUnretainedValue()
             c.lastReport = (report[1], Date())
+            if length >= 4 { c.wakeCountReceived(report[3]) }
             c.evaluate()
         }, me)
+    }
+
+    private func wakeCountReceived(_ count: UInt8) {
+        lastWakeCount = count
+        guard let deadline = wakeCheckDeadline else { return }
+        if Date() > deadline {
+            wakeCheckDeadline = nil
+        } else if let before = wakeCountAtSleep, count != before {
+            wakeCheckDeadline = nil
+            darkener.darken()
+        }
     }
 
     private func usbChanged(_ present: Bool) {
@@ -374,6 +506,12 @@ final class Controller {
 
     private func evaluate() {
         let state = currentState()
+        if let deadline = wakeCheckDeadline, Date() > deadline {
+            // 回数が増えないまま締め切った: 人が起こした
+            wakeCheckDeadline = nil
+            darkener.restore("woke without wakepi")
+        }
+        if state != .ready { darkener.restore("wakepi \(state.label)") }
         if state != shown {
             log("state \(shown.label) -> \(state.label)")
             shown = state

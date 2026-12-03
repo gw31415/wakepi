@@ -1,7 +1,16 @@
 #!/bin/bash
 # Mac を起こす: 左 Shift を押して離す。
 # パッチ済み usb_f_hid の wakeup_on_write=1 により、書き込み時にスリープ中のホストへリモートウェイクを送る。
+# 起こした回数を先に増やしておく。wakepi-status がそれを状態レポートに載せ、Mac 側は起きた直後に
+# 回数が増えていれば「wakepi が起こした」と判断して画面を暗くする。
 set -e
+count=/run/wakepi/wake-count
+mkdir -p "${count%/*}"
+(
+  flock 9
+  n=$(cat "$count" 2>/dev/null || echo 0)
+  echo $(( (n + 1) % 256 )) > "$count.tmp" && mv "$count.tmp" "$count"
+) 9>"$count.lock"
 for r in '\x02\0\0\0\0\0\0\0' '\0\0\0\0\0\0\0\0'; do
   timeout 5 bash -c "printf '$r' > /dev/hidg0" || { echo "wake-mac: failed to send key (Mac not connected?)" >&2; exit 1; }
 done

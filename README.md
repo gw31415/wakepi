@@ -18,7 +18,7 @@ flowchart LR
 | Pi `wake-mac` | `/dev/hidg0` に Shift を書く。パッチ済みカーネルが Mac にリモートウェイクを送る |
 | Pi `wakepi-status` | `ready-check` を 5 秒ごとに実行し、結果を `/dev/hidg1` で Mac に送る |
 | VPS `wake-mac` | Pi に SSH するだけ。鍵は `wake-mac` しか実行できない |
-| Mac `WakepiScreenlock.app` | 状態を読み、疎通 OK の間だけ画面ロックを外す。ステータスバーと通知で知らせる |
+| Mac `WakepiScreenlock.app` | 状態を読み、疎通 OK の間だけ画面ロックを外す。wakepi が起こしたときは画面を消す。ステータスバーと通知で知らせる |
 
 ### Mac 側の状態
 
@@ -43,6 +43,19 @@ stateDiagram-v2
 | ⚠️ `exclamationmark.triangle` | 失敗 |
 | (なし) | USB 未接続 |
 
+### 遠隔で起こしたときは画面を消す
+
+```mermaid
+flowchart LR
+    W[wake-mac] -->|回数 +1| R[状態レポート]
+    R -->|起きた直後に回数が増えていた| D[液晶: ガンマ ≈ 0<br/>バックライト: 輝度 0]
+    D -->|キーボード / トラックパッドに触れる<br/>輝度キー| B[元に戻す]
+```
+
+- スクリーンショット (computer use) には影響しない。
+- 人の操作は入力監視なしで見分ける: 物理装置の操作は電源アサーション `UserIsActive` に `serviceID:` が付き、computer use などの合成イベントには付かない。wakepi 自身は USB の ID で除く。
+- ガンマはアプリが落ちると OS が戻す。輝度は起動時に戻す。
+
 ### USB の状態レポート (Pi → Mac)
 
 ベンダー定義 HID (usage page `0xFF00`)、8 バイト、5 秒ごと。この口への書き込みでは Mac を起こさない。
@@ -52,7 +65,8 @@ stateDiagram-v2
 | 0 | 形式の版 = 1 |
 | 1 | 0 準備中 / 1 疎通 OK / 2 失敗 |
 | 2 | 番号 (毎回 +1) |
-| 3–7 | 0 |
+| 3 | 起こした回数 (`wake-mac` のたびに +1。増えたらすぐ送る) |
+| 4–7 | 0 |
 
 疎通の判定は Pi だけが持つ (`READY_CHECK`、終了コード 0 = OK)。Mac は Tailscale もホスト名も知らない。
 
@@ -110,7 +124,7 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.mise.wakepi-screenlo
 ビルド済みの .app は Releases にもある (ad-hoc 署名)。mise なら下のように入れて、/Applications に写して使う:
 
 ```toml
-"github:gw31415/wakepi" = { version = "0.3.2", strip_components = 0 }
+"github:gw31415/wakepi" = { version = "0.4.0", strip_components = 0 }
 ```
 
 > **/Applications に置く。** ほかの場所 (~/Applications も) だと、Dimble などのメニューバー管理アプリが何かを隠している間、macOS が wakepi のアイコンをバーから外す。
@@ -128,9 +142,9 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.mise.wakepi-screenlo
 
 | どこ | ファイル / キー | 中身 |
 |---|---|---|
-| Pi | `/etc/wakepi/wakepi.conf` | `READY_TARGET` 疎通を見る相手、`READY_CHECK` 判定コマンド (任意) |
+| Pi | `/etc/wakepi/wakepi.conf` | `READY_TARGET` 疎通を見る相手、`READY_CHECK` 判定コマンド (任意)、`USB_VENDOR_ID` `USB_PRODUCT_ID` `USB_PRODUCT_NAME` (任意) |
 | VPS | `/etc/wakepi/wake-mac.conf` | `WAKEPI_HOST` `WAKEPI_USER` `WAKEPI_KEY` `WAKEPI_KNOWN_HOSTS` |
-| Mac | `defaults write dev.mise.wakepi-screenlock …` | `restoreGrace` (既定 60 秒)、`statusStale` (既定 20 秒) |
+| Mac | `defaults write dev.mise.wakepi-screenlock …` | `restoreGrace` (既定 60 秒)、`statusStale` (既定 20 秒)、`darkenOnRemoteWake` (既定 true)、`usbVendorID` `usbProductID` `usbProductName` (Pi と揃える) |
 
 Mac はロックを外す直前の設定 (秒数か「すぐ」) を覚えて、それに戻す。
 
