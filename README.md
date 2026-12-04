@@ -2,7 +2,7 @@
 
 スリープ中の Mac を遠隔で起こす。Pi Zero W を Mac に USB キーボードとして挿し、Pi の `wake-mac` で Shift を 1 回押させる。
 
-このリポジトリにあるのは Pi で動くプログラムと Mac のアプリだけ。Pi への入れ方 (systemd の unit など) と、外 (AI など) からの呼び方は使う側で決める。作者の使い方は [gw31415/dotfiles の pi/](https://github.com/gw31415/dotfiles/tree/main/pi) にある。
+このリポジトリにあるのは Pi で動くプログラム (Go の 1 バイナリ `wakepi`) と Mac のアプリだけ。Pi への入れ方 (systemd の unit など) と、外 (AI など) からの呼び方は使う側で決める。作者の使い方は [gw31415/dotfiles の pi/](https://github.com/gw31415/dotfiles/tree/main/pi) にある。
 
 ```mermaid
 flowchart LR
@@ -16,8 +16,9 @@ flowchart LR
 
 | 部分 | やること |
 |---|---|
-| Pi `wake-mac` | `/dev/hidg0` に Shift を書く。パッチ済みカーネルが Mac にリモートウェイクを送る |
-| Pi `wakepi-status` | `ready-check` を 5 秒ごとに実行し、結果を `/dev/hidg1` で Mac に送る |
+| Pi `wakepi wake` (`wake-mac`) | `/dev/hidg0` に Shift を書く。パッチ済みカーネルが Mac にリモートウェイクを送る |
+| Pi `wakepi status` | 疎通の判定を 5 秒ごとに実行し、結果を `/dev/hidg1` で Mac に送る |
+| Pi `wakepi gadget` | 起動時に USB ガジェット (キーボード `hidg0` と状態レポート `hidg1`) を作る |
 | Mac `WakepiScreenlock.app` | 状態を読み、疎通 OK の間だけ画面ロックを外す。wakepi が起こしたときは画面を消す。ステータスバーと通知で知らせる |
 
 ### Mac 側の状態
@@ -26,7 +27,7 @@ flowchart LR
 stateDiagram-v2
     [*] --> 未接続
     未接続 --> 準備中: USB 挿入
-    準備中 --> 疎通OK: ready-check 成功
+    準備中 --> 疎通OK: 判定成功
     疎通OK --> 失敗: 失敗 / 20 秒無報告
     失敗 --> 疎通OK: 成功
     準備中 --> 未接続: 抜く
@@ -68,7 +69,7 @@ flowchart LR
 | 3 | 起こした回数 (`wake-mac` のたびに +1。増えたらすぐ送る) |
 | 4–7 | 0 |
 
-疎通の判定は Pi だけが持つ (`READY_CHECK`、終了コード 0 = OK)。Mac は Tailscale もホスト名も知らない。
+疎通の判定は Pi だけが持つ (既定は `READY_TARGET` への `tailscale ping`。`READY_CHECK` で差し替え、終了コード 0 = OK)。Mac は Tailscale もホスト名も知らない。
 
 ## セットアップ
 
@@ -76,25 +77,35 @@ flowchart LR
 
 Raspberry Pi OS Lite (32-bit)。データ用の **USB** 端子 (中央寄り) とデータ線のあるケーブルで Mac につなぐ。
 
+ビルドは Mac などで (Go 1.24 以上):
+
 ```sh
-# USB ガジェット
-echo 'dtoverlay=dwc2,dr_mode=peripheral' | sudo tee -a /boot/firmware/config.txt
-sudo install -m755 pi/hidgadget.sh /usr/local/sbin/
-sudo install -m755 pi/wake-mac pi/wakepi-status pi/wakepi-ready-check /usr/local/sbin/
-sudo install -D -m644 pi/wakepi.conf.example /etc/wakepi/wakepi.conf   # READY_TARGET を書く
-# 常駐: hidgadget.sh (起動時に 1 回、sysinit.target より前) と wakepi-status (常駐) を systemd などで動かす。
-# 例は gw31415/dotfiles の pi/files/etc/systemd/system/
-
-# リモートウェイク用のカーネル部品 (約 6 分)。カーネルは固定しておく
-pi/kernel/build.sh <raspberrypi/linux の 40 桁 SHA>
-sudo apt-mark hold linux-image-rpi-v6 linux-headers-rpi-v6
-
-# Tailscale
-curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up --hostname=wakepi
-sudo reboot
+make pi      # dist/wakepi-linux-armv6 (Pi Zero W)。64bit OS なら make arm64
+make test
 ```
 
-確認: `sudo grep -c dwc2_hsotg_wakeup /proc/kallsyms` が `1`、`sudo wake-mac` で `wake-mac: sent`。
+Pi に要るもの:
+
+| もの | 中身 |
+|---|---|
+| `/boot/firmware/config.txt` | `dtoverlay=dwc2,dr_mode=peripheral` |
+| `/usr/local/sbin/wakepi` | ビルドしたもの (root 所有、755) |
+| `/usr/local/sbin/wake-mac` | `wakepi` へのシンボリックリンク。この名前で呼ぶと `wakepi wake` と同じで、引数は受け付けない |
+| `/etc/wakepi/wakepi.conf` | 下の「設定」。最低限 `READY_TARGET` |
+| 起動時に 1 回 | `wakepi gadget` (sysinit.target より前、ネットワークを待たない) |
+| 常駐 | `wakepi status` |
+| リモートウェイク用のカーネル部品 | `pi/kernel/build.sh <raspberrypi/linux の 40 桁 SHA>` (約 6 分)。カーネルは `apt-mark hold linux-image-rpi-v6 linux-headers-rpi-v6` で固定 |
+| Tailscale | `tailscale up --hostname=wakepi` |
+
+systemd の unit の例は gw31415/dotfiles の pi/files/etc/systemd/system/。
+
+`/dev/hidg0` (Mac のキーボード) に書けると Mac に好きなキー入力を送れるので、root のままにする。ほかのユーザーに起こさせるときは sudo で `wake-mac` の名前だけを許す (`wakepi` を許すと `-root` で書き込み先を変えられる):
+
+```
+agent ALL=(root) NOPASSWD: /usr/local/sbin/wake-mac
+```
+
+確認: `sudo grep -c dwc2_hsotg_wakeup /proc/kallsyms` が `1`、`sudo wake-mac` で `wake-mac: sent`、`wakepi check` で `ok`。
 
 ### 2. Mac
 
@@ -125,7 +136,7 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.mise.wakepi-screenlo
 
 | どこ | ファイル / キー | 中身 |
 |---|---|---|
-| Pi | `/etc/wakepi/wakepi.conf` | `READY_TARGET` 疎通を見る相手、`READY_CHECK` 判定コマンド (任意)、`USB_VENDOR_ID` `USB_PRODUCT_ID` `USB_PRODUCT_NAME` (任意) |
+| Pi | `/etc/wakepi/wakepi.conf` | `KEY=VALUE`。`READY_TARGET` 疎通を見る相手 (呼ぶ側のホストの tailnet 名)、`READY_CHECK` 判定コマンド (任意。シェルは通さない)、`USB_VENDOR_ID` `USB_PRODUCT_ID` `USB_PRODUCT_NAME` (任意。既定 `0x1d6b` `0x0104` `wakepi keyboard`) |
 | Mac | `defaults write dev.mise.wakepi-screenlock …` | `restoreGrace` (既定 60 秒)、`statusStale` (既定 20 秒)、`darkenOnRemoteWake` (既定 true)、`usbVendorID` `usbProductID` `usbProductName` (Pi と揃える) |
 
 Mac はロックを外す直前の設定 (秒数か「すぐ」) を覚えて、それに戻す。
@@ -135,6 +146,7 @@ Mac はロックを外す直前の設定 (秒数か「すぐ」) を覚えて、
 - Pi を挿して疎通 OK の間は、スリープから起きてもロックされない。
 - Pi は Mac から給電。挿し直すとキーボードになるまで約 35 秒、疎通 OK まで約 2 分。
 - カーネルを上げたら `pi/kernel/build.sh` をやり直す。
+- Mac で確かめるときは `-root <フォルダ>` で `/dev` `/etc` `/run` `/sys` `/proc` をその下に読み替えられる (`/dev/hidg0` を FIFO にするなど)。`wake-mac` の名前では使えない。
 - 確認済み: MacBook Air M3 (macOS 27) / Pi Zero W / Raspberry Pi OS trixie, kernel 6.18.65。
 
 ## クレジット

@@ -1,8 +1,0 @@
-# /etc/wakepi/wakepi.conf (KEY=VALUE。wakepi-ready-check と wakepi-status が読む)
-READY_TARGET=my-vps                              # Claude.ai から wake-mac を呼ぶホストの tailnet 名
-# READY_CHECK=/usr/local/sbin/wakepi-ready-check  # 疎通判定のコマンド (終了コード 0 = OK)
-# USB ガジェットの ID と名前 (hidgadget.sh が読む)。変えたら Mac 側も
-# defaults write dev.mise.wakepi-screenlock usbVendorID / usbProductID / usbProductName で揃える
-# USB_VENDOR_ID=0x1d6b
-# USB_PRODUCT_ID=0x0104
-# USB_PRODUCT_NAME="wakepi keyboard"

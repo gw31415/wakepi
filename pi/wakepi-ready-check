@@ -1,9 +1,0 @@
-#!/bin/sh
-# wakepi の「疎通 OK」の判定 (wakepi-status が 5 秒ごとに実行。終了コード 0 = OK)。
-# Claude.ai からは VPS → Tailscale → wakepi の経路で起こすので、VPS に Tailscale で届くかを見る。
-# 中継 (DERP) 経由でも届けば十分なので、直接接続を待たない。
-# 設定: /etc/wakepi/wakepi.conf の READY_TARGET。別の判定にしたいときは READY_CHECK で差し替える。
-set -eu
-. /etc/wakepi/wakepi.conf
-: "${READY_TARGET:?READY_TARGET を /etc/wakepi/wakepi.conf に書く}"
-exec tailscale ping --until-direct=false -c 1 --timeout 5s "$READY_TARGET"
