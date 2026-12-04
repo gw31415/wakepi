@@ -1,5 +1,0 @@
-# /etc/wakepi/wake-mac.conf (sh の変数として読まれる)
-WAKEPI_HOST=wakepi                              # Pi の tailnet 名
-WAKEPI_USER=pi                                  # Pi のユーザー
-WAKEPI_KEY=/home/ubuntu/.ssh/wakepi_ed25519     # wake-mac 専用の鍵
-WAKEPI_KNOWN_HOSTS=/home/ubuntu/.ssh/known_hosts.wakepi

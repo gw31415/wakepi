@@ -1,11 +1,12 @@
 # wakepi
 
-スリープ中の Mac を、Claude.ai から起こす。Pi Zero W を Mac に USB キーボードとして挿し、Tailscale 越しに Shift を 1 回押させる。
+スリープ中の Mac を遠隔で起こす。Pi Zero W を Mac に USB キーボードとして挿し、Pi の `wake-mac` で Shift を 1 回押させる。
+
+このリポジトリにあるのは Pi で動くプログラムと Mac のアプリだけ。Pi への入れ方 (systemd の unit など) と、外 (AI など) からの呼び方は使う側で決める。作者の使い方は [gw31415/dotfiles の pi/](https://github.com/gw31415/dotfiles/tree/main/pi) にある。
 
 ```mermaid
 flowchart LR
-    C[Claude.ai] -->|dev-session-mcp| V[VPS<br/>wake-mac]
-    V -->|SSH / Tailscale| P[Pi Zero W<br/>wake-mac]
+    C[呼ぶ側<br/>SSH など] --> P[Pi Zero W<br/>wake-mac]
     P -->|USB キーボード<br/>remote wakeup| M[Mac]
     P -.->|USB 状態レポート| A[WakepiScreenlock.app]
     A -.->|sysadminctl| L[画面ロック]
@@ -17,7 +18,6 @@ flowchart LR
 |---|---|
 | Pi `wake-mac` | `/dev/hidg0` に Shift を書く。パッチ済みカーネルが Mac にリモートウェイクを送る |
 | Pi `wakepi-status` | `ready-check` を 5 秒ごとに実行し、結果を `/dev/hidg1` で Mac に送る |
-| VPS `wake-mac` | Pi に SSH するだけ。鍵は `wake-mac` しか実行できない |
 | Mac `WakepiScreenlock.app` | 状態を読み、疎通 OK の間だけ画面ロックを外す。wakepi が起こしたときは画面を消す。ステータスバーと通知で知らせる |
 
 ### Mac 側の状態
@@ -82,8 +82,8 @@ echo 'dtoverlay=dwc2,dr_mode=peripheral' | sudo tee -a /boot/firmware/config.txt
 sudo install -m755 pi/hidgadget.sh /usr/local/sbin/
 sudo install -m755 pi/wake-mac pi/wakepi-status pi/wakepi-ready-check /usr/local/sbin/
 sudo install -D -m644 pi/wakepi.conf.example /etc/wakepi/wakepi.conf   # READY_TARGET を書く
-sudo install -m644 pi/systemd/*.service /etc/systemd/system/
-sudo systemctl enable hidgadget wakepi-status
+# 常駐: hidgadget.sh (起動時に 1 回、sysinit.target より前) と wakepi-status (常駐) を systemd などで動かす。
+# 例は gw31415/dotfiles の pi/files/etc/systemd/system/
 
 # リモートウェイク用のカーネル部品 (約 6 分)。カーネルは固定しておく
 pi/kernel/build.sh <raspberrypi/linux の 40 桁 SHA>
@@ -96,24 +96,7 @@ sudo reboot
 
 確認: `sudo grep -c dwc2_hsotg_wakeup /proc/kallsyms` が `1`、`sudo wake-mac` で `wake-mac: sent`。
 
-### 2. VPS
-
-```sh
-ssh-keygen -t ed25519 -N "" -f ~/.ssh/wakepi_ed25519
-ssh-keyscan -t ed25519 wakepi > ~/.ssh/known_hosts.wakepi
-sudo install -m755 vps/wake-mac /usr/local/bin/
-sudo install -D -m644 vps/wake-mac.conf.example /etc/wakepi/wake-mac.conf   # Pi の名前・ユーザー・鍵
-```
-
-Pi の `~/.ssh/authorized_keys` に:
-
-```
-restrict,command="sudo -n /usr/local/sbin/wake-mac" ssh-ed25519 AAAA... 
-```
-
-dev-session-mcp からは **host-network** プロファイルで `wake-mac` を実行する。
-
-### 3. Mac
+### 2. Mac
 
 ```sh
 mac/build.sh                       # /Applications/WakepiScreenlock.app
@@ -136,15 +119,6 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.mise.wakepi-screenlo
 
 パスワードを消す: メニューの「保存したパスワードを削除」か `/Applications/WakepiScreenlock.app/Contents/MacOS/wakepi-screenlock forget`。
 
-### 4. Claude から使う (任意)
-
-このリポジトリは Claude のプラグインのマーケットプレイスになっている。スキル `wake-mac` (computer use の前に Mac を起こす) が入る。
-
-- **Claude.ai**: Customize > Plugins > Add > Add marketplace に `gw31415/wakepi` を入れて、`wakepi` を入れる。Claude.ai で入れたプラグインは Claude Code にも同期される (`wakepi@synced`)。
-- **Claude Code だけ**: `/plugin marketplace add gw31415/wakepi` → `/plugin install wakepi@wakepi`
-
-`wake-mac` を置いたホストに Claude からつながる経路 (dev-session-mcp など) が要る。
-
 ## 設定
 
 環境ごとの値はコードに書かず、ここに置く。
@@ -152,7 +126,6 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.mise.wakepi-screenlo
 | どこ | ファイル / キー | 中身 |
 |---|---|---|
 | Pi | `/etc/wakepi/wakepi.conf` | `READY_TARGET` 疎通を見る相手、`READY_CHECK` 判定コマンド (任意)、`USB_VENDOR_ID` `USB_PRODUCT_ID` `USB_PRODUCT_NAME` (任意) |
-| VPS | `/etc/wakepi/wake-mac.conf` | `WAKEPI_HOST` `WAKEPI_USER` `WAKEPI_KEY` `WAKEPI_KNOWN_HOSTS` |
 | Mac | `defaults write dev.mise.wakepi-screenlock …` | `restoreGrace` (既定 60 秒)、`statusStale` (既定 20 秒)、`darkenOnRemoteWake` (既定 true)、`usbVendorID` `usbProductID` `usbProductName` (Pi と揃える) |
 
 Mac はロックを外す直前の設定 (秒数か「すぐ」) を覚えて、それに戻す。
