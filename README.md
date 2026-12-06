@@ -84,6 +84,22 @@ wakepi-screenlock status    # dark (requested) / dark (remote wake) / not dark
 | 3 | 起こした回数 (`wake-mac` のたびに +1。増えたらすぐ送る) |
 | 4–7 | 0 |
 
+### 画面の状態 (Mac → Pi)
+
+同じ口の出力レポート (8 バイト、SET_REPORT) で、Mac は画面の状態を送る (Pi から状態レポートが届くたびと、変わったとき)。byte 0 = 1、byte 1 = 1 画面がつく / 2 消えている (ディスプレイのスリープか、wakepi が暗くした)。
+
+Pi の `wakepi status` は疎通・USB の状態 (`/sys/class/udc/*/state`)・画面の状態を合わせて `/run/wakepi/mac.json` に書く (変わったときと 30 秒ごと)。gw31415/homectl の `homekit` はこれを読み、ホームに「Mac の画面」として出す。
+
+| `mac` | いつ |
+|---|---|
+| `offline` | 疎通 OK でないか、USB で Mac に挿さっていない |
+| `sleep` | Mac がスリープ中 (USB が suspended) |
+| `screen-off` | 起きているが画面が消えている |
+| `screen-on` | 起きていて画面がついている |
+| `awake` | 起きているが、画面の状態が 15 秒届いていない (古いアプリなど) |
+
+記述子を変えたので、Pi を入れ替えたら再起動してガジェットを作り直す (`wakepi gadget` はあれば作り直さない)。
+
 疎通の判定は Pi だけが持つ (既定は `READY_TARGET` への `tailscale ping`。`READY_CHECK` で差し替え、終了コード 0 = OK)。Mac は Tailscale もホスト名も知らない。
 
 ## セットアップ
@@ -133,7 +149,7 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.mise.wakepi-screenlo
 ビルド済みの .app は Releases にもある (ad-hoc 署名)。mise なら下のように入れて、/Applications に写して使う:
 
 ```toml
-"github:gw31415/wakepi" = { version = "0.5.0", strip_components = 0 }
+"github:gw31415/wakepi" = { version = "0.6.0", strip_components = 0 }
 ```
 
 > **/Applications に置く。** ほかの場所 (~/Applications も) だと、Dimble などのメニューバー管理アプリが何かを隠している間、macOS が wakepi のアイコンをバーから外す。

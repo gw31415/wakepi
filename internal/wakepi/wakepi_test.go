@@ -3,6 +3,7 @@ package wakepi
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -360,4 +361,51 @@ func waitFor(t *testing.T, cond func() bool) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+func TestMacState(t *testing.T) {
+	for _, c := range []struct {
+		ready       bool
+		usb, screen string
+		want        string
+	}{
+		{false, "configured", "on", MacOffline},
+		{true, "not attached", "", MacOffline},
+		{true, "suspended", "on", MacSleep},
+		{true, "configured", "on", MacScreenOn},
+		{true, "configured", "off", MacScreenOff},
+		{true, "configured", "", MacAwake},
+		{true, "", "on", MacScreenOn}, // UDC が読めないときは疎通と画面だけで決める
+	} {
+		if got := macState(c.ready, c.usb, c.screen).Mac; got != c.want {
+			t.Errorf("macState(%v, %q, %q) = %s, want %s", c.ready, c.usb, c.screen, got, c.want)
+		}
+	}
+}
+
+func TestStatusWritesMacState(t *testing.T) {
+	shortTimes(t)
+	p := fakeRoot(t)
+	os.MkdirAll(p.join("sys/class/udc/20980000.usb"), 0o755)
+	os.WriteFile(p.join("sys/class/udc/20980000.usb/state"), []byte("configured\n"), 0o644)
+	// Mac からの出力レポートの代わりに、普通のファイルの先頭に「画面が消えている」を置く
+	// (読んだ後の書き込みはその後ろに続くので、読み返さない)
+	os.WriteFile(p.Report(), []byte{1, 2, 0, 0, 0, 0, 0, 0}, 0o644)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var log bytes.Buffer
+	go Status(ctx, p, func(context.Context) error { return nil }, &log)
+	read := func() MacState {
+		var st MacState
+		b, _ := os.ReadFile(p.MacState())
+		json.Unmarshal(b, &st)
+		return st
+	}
+	waitFor(t, func() bool { return read().Mac == MacScreenOff })
+	if st := read(); !st.Ready || st.USB != "configured" || st.Screen != "off" {
+		t.Errorf("mac.json = %+v", st)
+	}
+	os.WriteFile(p.join("sys/class/udc/20980000.usb/state"), []byte("suspended\n"), 0o644)
+	waitFor(t, func() bool { return read().Mac == MacSleep })
 }

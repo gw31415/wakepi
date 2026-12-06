@@ -31,6 +31,7 @@ func (p Paths) Conf() string      { return p.join("etc/wakepi/wakepi.conf") }
 func (p Paths) Keyboard() string  { return p.join("dev/hidg0") }
 func (p Paths) Report() string    { return p.join("dev/hidg1") }
 func (p Paths) WakeCount() string { return p.join("run/wakepi/wake-count") }
+func (p Paths) MacState() string  { return p.join("run/wakepi/mac.json") }
 func (p Paths) Uptime() string    { return p.join("proc/uptime") }
 func (p Paths) Gadget() string    { return p.join("sys/kernel/config/usb_gadget/wakepi") }
 func (p Paths) UDC() string       { return p.join("sys/class/udc") }

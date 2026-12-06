@@ -439,6 +439,10 @@ final class Controller: NSObject {
     private var wakeCountAtSleep: UInt8?
     private var wakeCheckDeadline: Date?
     private var shown: PiState = .absent
+    // 状態の口。Mac → Pi の出力レポートで画面の状態を知らせる ([版=1, 画面 1=つく 2=消えている, 0...])
+    private var statusDevice: IOHIDDevice?
+    private var screenSent: UInt8?
+    private var screenSendFailed = false
     private var notReadySince: Date?
     // キャンセルされた向き。次に状態が変わるまで聞き直さない
     private var declined: Bool?
@@ -513,6 +517,12 @@ final class Controller: NSObject {
             self.evaluate()
         }
 
+        for name in [NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.sendScreen()
+            }
+        }
+
         DistributedNotificationCenter.default().addObserver(
             self, selector: #selector(commandReceived(_:)), name: commandNotification, object: nil,
             suspensionBehavior: .deliverImmediately)
@@ -545,8 +555,29 @@ final class Controller: NSObject {
             replyNotification, object: "\(id) \(result)", userInfo: nil, deliverImmediately: true)
     }
 
+    /// 画面の状態を Pi に送る。force でなければ変わったときだけ。Pi は mac.json に書き、HomeKit がそれを見せる
+    private func sendScreen(force: Bool = false) {
+        guard let dev = statusDevice else { return }
+        let dark = CGDisplayIsAsleep(CGMainDisplayID()) != 0 || darkener.isDark
+        let screen: UInt8 = dark ? 2 : 1
+        if !force, screen == screenSent { return }
+        var report: [UInt8] = [1, screen, 0, 0, 0, 0, 0, 0]
+        let r = IOHIDDeviceSetReport(dev, kIOHIDReportTypeOutput, 0, &report, report.count)
+        if r == kIOReturnSuccess {
+            if screen != screenSent { log("screen -> \(dark ? "off" : "on") (sent to wakepi)") }
+            screenSent = screen
+            screenSendFailed = false
+        } else if !screenSendFailed {
+            // 古い Pi (出力レポートの無い記述子) など。次に通るまで黙る
+            log("could not send the screen state to wakepi: \(r)")
+            screenSendFailed = true
+        }
+    }
+
     private func attach(_ device: IOHIDDevice) {
         log("status channel attached")
+        statusDevice = device
+        screenSent = nil
         let me = Unmanaged.passUnretained(self).toOpaque()
         IOHIDDeviceRegisterInputReportCallback(device, reportBuffer, 64, { ctx, _, _, _, _, report, length in
             guard length >= 3, report[0] == 1 else { return }
@@ -554,6 +585,7 @@ final class Controller: NSObject {
             c.lastReport = (report[1], Date())
             if length >= 4 { c.wakeCountReceived(report[3]) }
             c.evaluate()
+            c.sendScreen(force: true) // Pi は 15 秒届かなければ分からないものとして扱うので、受けるたびに送る
         }, me)
     }
 
@@ -571,7 +603,7 @@ final class Controller: NSObject {
     private func usbChanged(_ present: Bool) {
         usbPresent = present
         log(present ? "wakepi connected" : "wakepi disconnected")
-        if !present { lastReport = nil }
+        if !present { lastReport = nil; statusDevice = nil }
         evaluate()
     }
 
@@ -589,6 +621,7 @@ final class Controller: NSObject {
     }
 
     private func evaluate() {
+        defer { sendScreen() } // 暗くした・戻したなどを 2 秒以内に知らせる
         let state = currentState()
         if let deadline = wakeCheckDeadline, Date() > deadline {
             // 回数が増えないまま締め切った: 人が起こした
