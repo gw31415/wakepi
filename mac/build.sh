@@ -1,9 +1,11 @@
 #!/bin/bash
-# WakepiScreenlock.app をビルドする。hardened runtime 付きの ad-hoc 署名。
+# WakepiScreenlock.app をビルドする。hardened runtime 付きで、手元に Developer ID Application の証明書があればそれで署名する。
 # 使い方: ./build.sh [出力先ディレクトリ (既定: /Applications)]
 # 置き場所は /Applications にする。ほかの場所 (~/Applications も) だとメニューバーがアイコンの持ち主を
 # パスで記録し、Dimble などが何かを隠している間 macOS がアイコンを外す。
-# キーチェーン項目の ACL は署名 (cdhash) に結びつくので、作り直すと初回だけキーチェーンが許可を求める。
+# キーチェーン項目の ACL はアプリの署名の要件に結びつく。Developer ID ならチームと識別子なので版を上げても残るが、
+# ad-hoc (証明書が無いとき) だと cdhash なので、作り直すたびにキーチェーンが許可を求める。
+# 証明書を選ぶときは WAKEPI_SIGN_IDENTITY に名前か SHA-1 を入れる (既定: "Developer ID Application")。
 set -euo pipefail
 cd "$(dirname "$0")"
 out=${1:-/Applications}
@@ -19,7 +21,13 @@ for s in 16 32 128 256 512; do
 done
 iconutil -c icns -o "$app/Contents/Resources/AppIcon.icns" "$tmp/AppIcon.iconset"
 /usr/bin/swiftc -O -o "$app/Contents/MacOS/wakepi-screenlock" main.swift
-codesign --force --sign - --options runtime "$app"
+sign=${WAKEPI_SIGN_IDENTITY:-Developer ID Application}
+if ! security find-identity -v -p codesigning | grep -qF "$sign"; then
+  echo "warning: 署名の証明書 ($sign) が無いので ad-hoc で署名する。キーチェーンは更新のたびに許可を求める" >&2
+  sign=-
+fi
+codesign --force --sign "$sign" --options runtime "$app"
+codesign -dr - "$app" 2>&1 | sed -n 's/^designated => /designated: /p'
 mkdir -p "$out"
 rm -rf "$out/WakepiScreenlock.app"
 mv "$app" "$out/"

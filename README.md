@@ -146,10 +146,10 @@ sed "s|HOME|$HOME|g" mac/dev.mise.wakepi-screenlock.plist > ~/Library/LaunchAgen
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.mise.wakepi-screenlock.plist
 ```
 
-ビルド済みの .app は Releases にもある (ad-hoc 署名)。mise なら下のように入れて、/Applications に写して使う:
+ビルド済みの .app は Releases にもある (Developer ID 署名、公証はしていない)。mise なら下のように入れて、/Applications に写して使う:
 
 ```toml
-"github:gw31415/wakepi" = { version = "0.6.0", strip_components = 0 }
+"github:gw31415/wakepi" = { version = "0.6.1", strip_components = 0 }
 ```
 
 > **/Applications に置く。** ほかの場所 (~/Applications も) だと、Dimble などのメニューバー管理アプリが何かを隠している間、macOS が wakepi のアイコンをバーから外す。
@@ -157,7 +157,7 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.mise.wakepi-screenlo
 初回だけ:
 - ログインパスワードを聞かれる → アプリ専用のキーチェーン項目に保存 (他のプログラムからは許可なしに読めない)
 - 通知の許可
-- 作り直した後はキーチェーンの「常に許可」
+- 署名が変わったら (ad-hoc で作り直したとき、ad-hoc から Developer ID に移ったとき) キーチェーンの「常に許可」
 
 パスワードを消す: メニューの「保存したパスワードを削除」か `/Applications/WakepiScreenlock.app/Contents/MacOS/wakepi-screenlock forget`。
 

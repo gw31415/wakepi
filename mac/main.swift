@@ -141,12 +141,14 @@ func currentLockSetting() -> String {
 }
 
 // evaluate() が 2 秒ごとに見るので、sysadminctl を毎回起動しないよう 30 秒だけ覚える。切り替えたら読み直す
+// メニュー (メイン) と applyLock (lockQueue) の両方から読むので、lockCacheLock で守る。restoreTarget は UserDefaults なのでそのまま
 var lockCache: (off: Bool, at: Date)?
+let lockCacheLock = NSLock()
 func lockIsOff(fresh: Bool = false) -> Bool {
-    if !fresh, let c = lockCache, Date().timeIntervalSince(c.at) < 30 { return c.off }
+    if !fresh, let c = lockCacheLock.withLock({ lockCache }), Date().timeIntervalSince(c.at) < 30 { return c.off }
     let setting = currentLockSetting()
     if setting != "off" { restoreTarget = setting }
-    lockCache = (setting == "off", Date())
+    lockCacheLock.withLock { lockCache = (setting == "off", Date()) }
     return setting == "off"
 }
 
@@ -167,6 +169,10 @@ func notifyApplied(_ target: String) {
 }
 
 /// lockOff: ロックを外すか。キャンセルしたら false を返し、呼び出し側は次の状態変化まで聞き直さない
+/// lockQueue で動かす (キーチェーンの許可待ちや sysadminctl で、暗くする・画面の状態を送る処理を止めないため)。
+/// 動いている間は Controller.lockBusy が立ち、次の切り替えは始めない
+let lockQueue = DispatchQueue(label: "dev.mise.wakepi-screenlock.lock")
+
 @discardableResult
 func applyLock(off lockOff: Bool, reason: String) -> Bool {
     let target = lockOff ? "off" : restoreTarget
@@ -178,7 +184,8 @@ func applyLock(off lockOff: Bool, reason: String) -> Bool {
     }
     var message = "\(reason)ログインパスワードを入力してください (キーチェーンに保存し、次からは聞きません)。"
     for _ in 0..<3 {
-        guard let pw = askPassword(message) else {
+        let msg = message
+        guard let pw = DispatchQueue.main.sync(execute: { askPassword(msg) }) else {
             log("canceled (\(target))")
             notify("wakepi", "画面ロックの切り替えをキャンセルしました。次に状態が変わるまで変えません。")
             return false
@@ -446,6 +453,8 @@ final class Controller: NSObject {
     private var notReadySince: Date?
     // キャンセルされた向き。次に状態が変わるまで聞き直さない
     private var declined: Bool?
+    /// lockQueue で applyLock が動いている。その間は画面ロックの判断を飛ばす
+    private var lockBusy = false
 
     // MARK: USB の挿し抜き (キーボードのデバイスで見る)
 
@@ -638,20 +647,32 @@ final class Controller: NSObject {
 
         if state == .ready {
             notReadySince = nil
-            if declined != true, !applyLock(off: true, reason: "wakepi の疎通を確認しました。スリープ後に画面をロックしない設定にします。") {
-                declined = true
+            if declined != true {
+                applyLockInBackground(off: true, reason: "wakepi の疎通を確認しました。スリープ後に画面をロックしない設定にします。", state: state)
             }
-            statusBar.show(state)
             return
         }
         let since = notReadySince ?? Date()
         notReadySince = since
-        guard Date().timeIntervalSince(since) >= restoreGrace, lockIsOff(), declined != false else { return }
+        guard !lockBusy, Date().timeIntervalSince(since) >= restoreGrace, lockIsOff(), declined != false else { return }
         let reason = state == .absent
             ? "wakepi が外れました。画面ロック (\(describe(restoreTarget))) を元に戻します。"
             : "wakepi の疎通が取れません (\(state.label))。画面ロック (\(describe(restoreTarget))) を元に戻します。"
-        if !applyLock(off: false, reason: reason) { declined = false }
-        statusBar.show(state)
+        applyLockInBackground(off: false, reason: reason, state: state)
+    }
+
+    /// 断られたら、その状態のあいだは聞き直さない (ロックを外すときは true、戻すときは false を declined に置く)
+    private func applyLockInBackground(off: Bool, reason: String, state: PiState) {
+        guard !lockBusy else { return }
+        lockBusy = true
+        lockQueue.async {
+            let ok = applyLock(off: off, reason: reason)
+            DispatchQueue.main.async {
+                self.lockBusy = false
+                if !ok, self.shown == state { self.declined = off }
+                self.statusBar.show(self.shown)
+            }
+        }
     }
 }
 
