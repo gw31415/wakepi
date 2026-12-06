@@ -102,9 +102,13 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
+		c, err := wakepi.ReadConf(p.Conf())
+		if err != nil {
+			return err
+		}
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
-		return wakepi.Status(ctx, p, check, os.Stdout)
+		return wakepi.Status(ctx, p, check, c.Get("SCREEN_REQUEST", ""), os.Stdout)
 	case "gadget":
 		c, err := wakepi.ReadConf(p.Conf())
 		if err != nil {

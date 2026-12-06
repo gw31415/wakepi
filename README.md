@@ -100,6 +100,14 @@ Pi の `wakepi status` は疎通・USB の状態 (`/sys/class/udc/*/state`)・�
 
 記述子を変えたので、Pi を入れ替えたら再起動してガジェットを作り直す (`wakepi gadget` はあれば作り直さない)。
 
+### 画面の指示 (Pi → Mac)
+
+wakepi.conf の `SCREEN_REQUEST` にファイルの場所を書くと、`wakepi status` はそこに書かれた要求 (`on <UnixNano>` / `off <UnixNano>`、30 秒より古いものは捨てる) を Mac に送る。homectl の `homekit` は「Mac の画面」スイッチを切り替えると、ここに書く。
+
+- 送り方: 状態の口の入力レポートで byte 0 = 2、byte 1 = 1 戻す / 2 消す。Mac のアプリは `wakepi-screenlock restore` / `darken` と同じことをする (戻すときは、スリープしているディスプレイもつける)。
+- `on` のとき Mac がスリープ中 (USB が suspended) なら、先に Shift で起こす。起こした回数は増やさないので、Mac は画面を暗くしない。
+- Mac が 20 秒読まなければ捨てる (`off` でスリープ中のときなど)。
+
 疎通の判定は Pi だけが持つ (既定は `READY_TARGET` への `tailscale ping`。`READY_CHECK` で差し替え、終了コード 0 = OK)。Mac は Tailscale もホスト名も知らない。
 
 ## セットアップ
@@ -149,7 +157,7 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.mise.wakepi-screenlo
 ビルド済みの .app は Releases にもある (Developer ID 署名、公証はしていない)。mise なら下のように入れて、/Applications に写して使う:
 
 ```toml
-"github:gw31415/wakepi" = { version = "0.6.1", strip_components = 0 }
+"github:gw31415/wakepi" = { version = "0.7.0", strip_components = 0 }
 ```
 
 > **/Applications に置く。** ほかの場所 (~/Applications も) だと、Dimble などのメニューバー管理アプリが何かを隠している間、macOS が wakepi のアイコンをバーから外す。
@@ -167,7 +175,7 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.mise.wakepi-screenlo
 
 | どこ | ファイル / キー | 中身 |
 |---|---|---|
-| Pi | `/etc/wakepi/wakepi.conf` | `KEY=VALUE`。`READY_TARGET` 疎通を見る相手 (呼ぶ側のホストの tailnet 名)、`READY_CHECK` 判定コマンド (任意。シェルは通さない)、`USB_VENDOR_ID` `USB_PRODUCT_ID` `USB_PRODUCT_NAME` (任意。既定 `0x1d6b` `0x0104` `wakepi keyboard`) |
+| Pi | `/etc/wakepi/wakepi.conf` | `KEY=VALUE`。`READY_TARGET` 疎通を見る相手 (呼ぶ側のホストの tailnet 名)、`READY_CHECK` 判定コマンド (任意。シェルは通さない)、`USB_VENDOR_ID` `USB_PRODUCT_ID` `USB_PRODUCT_NAME` (任意。既定 `0x1d6b` `0x0104` `wakepi keyboard`)、`SCREEN_REQUEST` 画面の指示を読むファイル (任意。上の「画面の指示」) |
 | Mac | `defaults write dev.mise.wakepi-screenlock …` | `restoreGrace` (既定 60 秒)、`statusStale` (既定 20 秒)、`darkenOnRemoteWake` (既定 true)、`usbVendorID` `usbProductID` `usbProductName` (Pi と揃える) |
 
 Mac はロックを外す直前の設定 (秒数か「すぐ」) を覚えて、それに戻す。

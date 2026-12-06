@@ -564,6 +564,30 @@ final class Controller: NSObject {
             replyNotification, object: "\(id) \(result)", userInfo: nil, deliverImmediately: true)
     }
 
+    /// Pi から届いた画面の指示 ([2, 指示, …])。1 = 戻す (消えているディスプレイもつける)、2 = 消す。
+    /// darken・restore のコマンドと同じことをする
+    fileprivate func screenCommand(_ command: UInt8) {
+        switch command {
+        case 1:
+            if darkener.isDark { darkener.restore("requested by wakepi") }
+            // ディスプレイがスリープしていたらつける (人の操作としては数えない: serviceID を持たない)
+            var id: IOPMAssertionID = 0
+            if IOPMAssertionDeclareUserActivity("wakepi screen on" as CFString, kIOPMUserActiveLocal, &id) == kIOReturnSuccess {
+                IOPMAssertionRelease(id)
+            }
+            log("screen command from wakepi: on")
+        case 2:
+            if let why = darkener.darken(.request) {
+                log("screen command from wakepi: off -> cannot darken (\(why))")
+            } else {
+                log("screen command from wakepi: off")
+            }
+        default:
+            log("screen command from wakepi: unknown \(command)")
+        }
+        sendScreen(force: true)
+    }
+
     /// 画面の状態を Pi に送る。force でなければ変わったときだけ。Pi は mac.json に書き、HomeKit がそれを見せる
     private func sendScreen(force: Bool = false) {
         guard let dev = statusDevice else { return }
@@ -589,6 +613,10 @@ final class Controller: NSObject {
         screenSent = nil
         let me = Unmanaged.passUnretained(self).toOpaque()
         IOHIDDeviceRegisterInputReportCallback(device, reportBuffer, 64, { ctx, _, _, _, _, report, length in
+            if length >= 2, report[0] == 2 { // 画面の指示 (ホームの「Mac の画面」スイッチなど)
+                Unmanaged<Controller>.fromOpaque(ctx!).takeUnretainedValue().screenCommand(report[1])
+                return
+            }
             guard length >= 3, report[0] == 1 else { return }
             let c = Unmanaged<Controller>.fromOpaque(ctx!).takeUnretainedValue()
             c.lastReport = (report[1], Date())

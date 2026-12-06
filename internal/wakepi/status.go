@@ -62,6 +62,45 @@ func Report(state, seq, wakeCount int) []byte {
 	return []byte{1, byte(state), byte(seq), byte(wakeCount), 0, 0, 0, 0}
 }
 
+// 画面の指示 (CommandReport の 2 バイト目)。
+const (
+	ScreenShow   = 1 // 戻す (wakepi-screenlock restore と同じ。消えているディスプレイもつける)
+	ScreenDarken = 2 // 消す (wakepi-screenlock darken と同じ)
+)
+
+// CommandReport は Mac への画面の指示: [種類=2, 指示, 番号, 0...]。古い Mac アプリは 1 バイト目が 1 でないので読み捨てる。
+func CommandReport(cmd, seq int) []byte {
+	return []byte{2, byte(cmd), byte(seq), 0, 0, 0, 0, 0}
+}
+
+// ScreenRequestMaxAge より古い要求は捨てる (起動したときに残っていた要求で画面を変えないため)。
+// CommandWait はスリープから起こすときなど、Mac が読めるようになるまで指示を持っておく長さ。
+var (
+	ScreenRequestMaxAge = 30 * time.Second
+	CommandWait         = 20 * time.Second
+)
+
+// readScreenRequest は要求ファイル「on <UnixNano>」「off <UnixNano>」を読む。
+// 戻り値の token は中身そのもの (同じ要求を 2 度実行しないため)。古い・壊れているときは ok=false。
+func readScreenRequest(path string, now time.Time) (on bool, token string, ok bool) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return false, "", false
+	}
+	f := strings.Fields(string(b))
+	if len(f) != 2 || (f[0] != "on" && f[0] != "off") {
+		return false, "", false
+	}
+	ns, err := strconv.ParseInt(f[1], 10, 64)
+	if err != nil {
+		return false, "", false
+	}
+	if age := now.Sub(time.Unix(0, ns)); age > ScreenRequestMaxAge || age < -ScreenRequestMaxAge {
+		return false, "", false
+	}
+	return f[0] == "on", strings.Join(f, " "), true
+}
+
 // Mac の様子 (Mac の状態ファイル mac.json の "mac")。
 const (
 	MacOffline   = "offline"    // 疎通なし、または USB で Mac に挿さっていない
@@ -134,7 +173,11 @@ func writeMacState(path string, st MacState) error {
 //
 // 同じ口で Mac から画面の状態 (出力レポート [版=1, 画面 1=つく 2=消えている, 0...]) を受け、
 // 疎通・USB の状態と合わせて /run/wakepi/mac.json に書く (変わったときと、30 秒ごと)。
-func Status(ctx context.Context, p Paths, check Checker, log io.Writer) error {
+//
+// request (wakepi.conf の SCREEN_REQUEST。空なら使わない) に「on」「off」の要求が書かれたら、画面の指示
+// (CommandReport) を Mac に送る。on のとき Mac がスリープ中 (USB が suspended) なら、先に Shift で起こす。
+// このときは起こした回数を増やさないので、Mac は人が起こしたものとして画面を暗くしない。
+func Status(ctx context.Context, p Paths, check Checker, request string, log io.Writer) error {
 	start := time.Now()
 	var (
 		everOK    bool
@@ -151,6 +194,9 @@ func Status(ctx context.Context, p Paths, check Checker, log io.Writer) error {
 		lastMac   MacState
 		macAt     time.Time
 		buf       = make([]byte, 64)
+		reqToken  string
+		command   []byte
+		cmdUntil  time.Time
 	)
 	defer func() {
 		if fd >= 0 {
@@ -214,6 +260,41 @@ func Status(ctx context.Context, p Paths, check Checker, log io.Writer) error {
 			}
 			if err := writeMacState(p.MacState(), st); err == nil {
 				lastMac, macAt = st, now
+			}
+		}
+
+		if request != "" {
+			if on, token, ok := readScreenRequest(request, now); ok && token != reqToken {
+				reqToken = token
+				seq = (seq + 1) % 256
+				cmd, name := ScreenDarken, "off"
+				if on {
+					cmd, name = ScreenShow, "on"
+					if udcState(p) == "suspended" {
+						fmt.Fprintf(log, "screen on requested: waking the Mac\n")
+						go func() {
+							if err := tapShift(p); err != nil {
+								fmt.Fprintf(log, "screen on: %v\n", err)
+							}
+						}()
+					}
+				}
+				fmt.Fprintf(log, "screen %s requested\n", name)
+				command, cmdUntil = CommandReport(cmd, seq), now.Add(CommandWait)
+			}
+		}
+		if command != nil {
+			if fd < 0 {
+				fd, _ = syscall.Open(p.Report(), syscall.O_RDWR|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+			}
+			if fd >= 0 {
+				if _, err := syscall.Write(fd, command); err == nil {
+					command = nil
+				}
+			}
+			if command != nil && now.After(cmdUntil) {
+				fmt.Fprintf(log, "screen command dropped (the Mac did not read it in %s)\n", CommandWait)
+				command = nil
 			}
 		}
 

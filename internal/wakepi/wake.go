@@ -28,6 +28,11 @@ func Wake(p Paths) error {
 	if _, err := bumpWakeCount(p.WakeCount()); err != nil {
 		return fmt.Errorf("起こした回数を書けない: %w", err)
 	}
+	return tapShift(p)
+}
+
+// tapShift は Shift を 1 回送る (起こした回数は増やさない)。WakeTimeout 待っても書けなければ失敗。
+func tapShift(p Paths) error {
 	done := make(chan error, 1)
 	go func() {
 		f, err := os.OpenFile(p.Keyboard(), os.O_WRONLY, 0)

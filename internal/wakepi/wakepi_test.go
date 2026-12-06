@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -154,7 +155,7 @@ func TestStatusReportsStates(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	var log bytes.Buffer
 	done := make(chan error, 1)
-	go func() { done <- Status(ctx, p, check, &log) }()
+	go func() { done <- Status(ctx, p, check, "", &log) }()
 
 	waitFor(t, func() bool { return len(reports(t, p)) >= 2 })
 	if r := reports(t, p)[0]; r[0] != 1 || r[1] != StatePreparing {
@@ -198,7 +199,7 @@ func TestStatusFailsAfterPrepareWindow(t *testing.T) {
 	os.WriteFile(p.Uptime(), []byte("1000.00 5.00\n"), 0o644) // 起動から時間が経っている
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go Status(ctx, p, func(context.Context) error { return errors.New("down") }, &bytes.Buffer{})
+	go Status(ctx, p, func(context.Context) error { return errors.New("down") }, "", &bytes.Buffer{})
 	waitFor(t, func() bool { r := reports(t, p); return len(r) > 0 && r[len(r)-1][1] == StateFailed })
 }
 
@@ -207,7 +208,7 @@ func TestStatusSurvivesMissingDevice(t *testing.T) {
 	p := fakeRoot(t) // hidg1 はまだ無い (USB が抜けている)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go Status(ctx, p, func(context.Context) error { return nil }, &bytes.Buffer{})
+	go Status(ctx, p, func(context.Context) error { return nil }, "", &bytes.Buffer{})
 	time.Sleep(50 * time.Millisecond)
 	os.WriteFile(p.Report(), nil, 0o644) // 挿さった
 	waitFor(t, func() bool { r := reports(t, p); return len(r) > 0 && r[len(r)-1][1] == StateOK })
@@ -243,7 +244,7 @@ func TestStatusDropsWhenNotRead(t *testing.T) {
 	defer cancel()
 	var log bytes.Buffer
 	done := make(chan error, 1)
-	go func() { done <- Status(ctx, p, func(context.Context) error { return nil }, &log) }()
+	go func() { done <- Status(ctx, p, func(context.Context) error { return nil }, "", &log) }()
 	select {
 	case err := <-done:
 		if err != nil {
@@ -395,7 +396,7 @@ func TestStatusWritesMacState(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var log bytes.Buffer
-	go Status(ctx, p, func(context.Context) error { return nil }, &log)
+	go Status(ctx, p, func(context.Context) error { return nil }, "", &log)
 	read := func() MacState {
 		var st MacState
 		b, _ := os.ReadFile(p.MacState())
@@ -408,4 +409,61 @@ func TestStatusWritesMacState(t *testing.T) {
 	}
 	os.WriteFile(p.join("sys/class/udc/20980000.usb/state"), []byte("suspended\n"), 0o644)
 	waitFor(t, func() bool { return read().Mac == MacSleep })
+}
+
+func TestReadScreenRequest(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mac-screen")
+	now := time.Now()
+	if _, _, ok := readScreenRequest(path, now); ok {
+		t.Error("無いときは ok=false")
+	}
+	os.WriteFile(path, []byte(fmt.Sprintf("off %d\n", now.UnixNano())), 0o644)
+	if on, tok, ok := readScreenRequest(path, now); !ok || on || tok == "" {
+		t.Errorf("off: %v %q %v", on, tok, ok)
+	}
+	os.WriteFile(path, []byte(fmt.Sprintf("on %d\n", now.Add(-time.Minute).UnixNano())), 0o644)
+	if _, _, ok := readScreenRequest(path, now); ok {
+		t.Error("古い要求は捨てる")
+	}
+	os.WriteFile(path, []byte("on soon\n"), 0o644)
+	if _, _, ok := readScreenRequest(path, now); ok {
+		t.Error("壊れた要求は捨てる")
+	}
+}
+
+func TestStatusSendsScreenCommand(t *testing.T) {
+	shortTimes(t)
+	p := fakeRoot(t)
+	os.MkdirAll(p.join("sys/class/udc/20980000.usb"), 0o755)
+	os.WriteFile(p.join("sys/class/udc/20980000.usb/state"), []byte("configured\n"), 0o644)
+	os.WriteFile(p.Report(), nil, 0o644)
+	request := filepath.Join(t.TempDir(), "mac-screen")
+	// 起動前から残っている古い要求は送らない
+	os.WriteFile(request, []byte(fmt.Sprintf("off %d\n", time.Now().Add(-time.Hour).UnixNano())), 0o644)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go Status(ctx, p, func(context.Context) error { return nil }, request, &bytes.Buffer{})
+	commands := func() []byte {
+		b, _ := os.ReadFile(p.Report())
+		var out []byte
+		for i := 0; i+8 <= len(b); i += 8 {
+			if b[i] == 2 {
+				out = append(out, b[i+1])
+			}
+		}
+		return out
+	}
+	time.Sleep(100 * time.Millisecond)
+	if c := commands(); len(c) != 0 {
+		t.Fatalf("古い要求を送った: %v", c)
+	}
+	os.WriteFile(request, []byte(fmt.Sprintf("off %d\n", time.Now().UnixNano())), 0o644)
+	waitFor(t, func() bool { return bytes.Equal(commands(), []byte{ScreenDarken}) })
+	os.WriteFile(request, []byte(fmt.Sprintf("on %d\n", time.Now().UnixNano())), 0o644)
+	waitFor(t, func() bool { return bytes.Equal(commands(), []byte{ScreenDarken, ScreenShow}) })
+	time.Sleep(100 * time.Millisecond)
+	if c := commands(); len(c) != 2 {
+		t.Errorf("同じ要求を 2 度送った: %v", c)
+	}
 }
