@@ -234,6 +234,21 @@ final class Darkener {
         if isDark { restore("left dark by a previous run") }
     }
 
+    /// 画面が見えていないか。暗くしている、内蔵の画面がスリープしている、のどちらか。
+    /// 内蔵の画面がスリープすると一覧から消え、代わりに仮想の画面 (ほかのアプリが作るもの) だけが残ることがあるので、
+    /// 内蔵が無いときは、仮想でない画面がどれも眠っていれば消えているとみなす (蓋を閉じて外部の画面を使うときは見えている)
+    var screenOff: Bool {
+        if isDark { return true }
+        if let d = builtinDisplay() { return CGDisplayIsAsleep(d) != 0 }
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        var n: UInt32 = 0
+        CGGetOnlineDisplayList(16, &ids, &n)
+        return ids.prefix(Int(n)).allSatisfy { d in
+            let virtual = CGDisplayVendorNumber(d) == 0x756e_6b6e && CGDisplayModelNumber(d) == 0x7669_7274 // "unkn" / "virt"
+            return virtual || CGDisplayIsAsleep(d) != 0
+        }
+    }
+
     private func builtinDisplay() -> CGDirectDisplayID? {
         var ids = [CGDirectDisplayID](repeating: 0, count: 16)
         var n: UInt32 = 0
@@ -577,7 +592,9 @@ final class Controller: NSObject {
             }
             log("screen command from wakepi: on")
         case 2:
-            if let why = darkener.darken(.request) {
+            if darkener.screenOff {
+                log("screen command from wakepi: off (already off)")
+            } else if let why = darkener.darken(.request) {
                 log("screen command from wakepi: off -> cannot darken (\(why))")
             } else {
                 log("screen command from wakepi: off")
@@ -591,7 +608,7 @@ final class Controller: NSObject {
     /// 画面の状態を Pi に送る。force でなければ変わったときだけ。Pi は mac.json に書き、HomeKit がそれを見せる
     private func sendScreen(force: Bool = false) {
         guard let dev = statusDevice else { return }
-        let dark = CGDisplayIsAsleep(CGMainDisplayID()) != 0 || darkener.isDark
+        let dark = darkener.screenOff
         let screen: UInt8 = dark ? 2 : 1
         if !force, screen == screenSent { return }
         var report: [UInt8] = [1, screen, 0, 0, 0, 0, 0, 0]
