@@ -54,8 +54,23 @@ flowchart LR
 ```
 
 - スクリーンショット (computer use) には影響しない。
+- 遠隔で起こしたとき以外にも、コマンドで同じように消せる (下)。
 - 人の操作は入力監視なしで見分ける: 物理装置の操作は電源アサーション `UserIsActive` に `serviceID:` が付き、computer use などの合成イベントには付かない。wakepi 自身は USB の ID で除く。
 - ガンマはアプリが落ちると OS が戻す。輝度は起動時に戻す。
+
+### コマンドで画面を消す
+
+常駐している WakepiScreenlock.app に分散通知で頼む (ガンマは設定したプロセスが終わると戻るので、常駐側が消す)。mise で入れていれば `wakepi-screenlock` が PATH にある。
+
+```sh
+wakepi-screenlock darken    # 消す。キーボード / トラックパッドに触れるか輝度キーで戻る
+wakepi-screenlock restore   # 戻す
+wakepi-screenlock status    # dark (requested) / dark (remote wake) / not dark
+```
+
+- 遠隔で起こしたときと違い、wakepi の疎通 (未接続・失敗) とは関係なく、人が触れるか `restore` まで消したまま。画面ロックの設定には触らない。
+- `darkenOnRemoteWake` が false でも消せる。内蔵ディスプレイが無い (閉じて外部ディスプレイだけ) と `cannot darken` で終了コード 1。常駐が動いていないと終了コード 2。
+- 手で打ったときの Return の離しなどで戻らないよう、消してから 1 秒は操作を見ない。
 
 ### USB の状態レポート (Pi → Mac)
 
@@ -118,7 +133,7 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.mise.wakepi-screenlo
 ビルド済みの .app は Releases にもある (ad-hoc 署名)。mise なら下のように入れて、/Applications に写して使う:
 
 ```toml
-"github:gw31415/wakepi" = { version = "0.4.0", strip_components = 0 }
+"github:gw31415/wakepi" = { version = "0.5.0", strip_components = 0 }
 ```
 
 > **/Applications に置く。** ほかの場所 (~/Applications も) だと、Dimble などのメニューバー管理アプリが何かを隠している間、macOS が wakepi のアイコンをバーから外す。

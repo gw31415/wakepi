@@ -206,6 +206,7 @@ func applyLock(off lockOff: Bool, reason: String) -> Bool {
 // などの合成イベントは「…nxevent … process:<名前>」になり serviceID を持たない。物理装置のうち wakepi
 // (USB の VendorID/ProductID が一致するもの) は除く。
 // 予備として、輝度が 0 から変わったとき (輝度キーを押したとき) も戻す。
+// `wakepi-screenlock darken` で、遠隔で起こしたとき以外にも同じやり方で消せる (下の「外からの指示」)。
 let darkenOnRemoteWake = settings.object(forKey: "darkenOnRemoteWake") == nil || settings.bool(forKey: "darkenOnRemoteWake")
 
 final class Darkener {
@@ -272,35 +273,90 @@ final class Darkener {
         return v == vendorID && p == productID
     }
 
-    func darken() {
-        guard darkenOnRemoteWake, !isDark, let d = builtinDisplay(), let setBrightness, let b = brightness(d) else { return }
+    /// 何で暗くしたか。遠隔で起こしたときの分だけ、wakepi の状態 (疎通失敗・人が起こした) でも戻す
+    enum Cause { case remoteWake, request }
+    private(set) var cause: Cause?
+
+    /// 暗くできたら nil、できなければ理由
+    @discardableResult
+    func darken(_ cause: Cause) -> String? {
+        if isDark { return nil }
+        if cause == .remoteWake, !darkenOnRemoteWake { return "darkenOnRemoteWake is false" }
+        guard let d = builtinDisplay() else { return "no built-in display" }
+        guard let setBrightness, let b = brightness(d) else { return "brightness unavailable" }
         settings.set(b, forKey: savedKey)
+        self.cause = cause
         // 全部 0 のテーブルは適用されないことがあるので、ほぼ 0 にする
         let n = 256
         let t = (0..<n).map { CGGammaValue($0) / CGGammaValue(n - 1) / 1024 }
         CGSetDisplayTransferByTable(d, UInt32(n), t, t, t)
         _ = setBrightness(d, 0)
-        log("darkened (remote wake); saved brightness \(b)")
-        let baseline = lastHumanActivity()
+        log("darkened (\(cause == .remoteWake ? "remote wake" : "requested")); saved brightness \(b)")
+        // 手で打って呼んだときは Return を離した操作などが少し遅れて届くので、最初の 1 秒は基準を取り直す
+        let settle = Date().addingTimeInterval(cause == .request ? 1 : 0)
+        var baseline = lastHumanActivity()
         watch = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             guard let self else { return }
-            if let h = self.lastHumanActivity(), h.name != baseline?.name || h.at != baseline?.at {
+            let h = self.lastHumanActivity()
+            if Date() < settle {
+                baseline = h
+            } else if let h, h.name != baseline?.name || h.at != baseline?.at {
                 self.restore("touched: \(h.name)")
             } else if let b = self.brightness(d), b > 0.001 {
                 self.restore("brightness changed to \(b)")
             }
         }
+        return nil
     }
 
     func restore(_ reason: String) {
         guard isDark else { return }
         watch?.invalidate(); watch = nil
+        cause = nil
         CGDisplayRestoreColorSyncSettings()
         let saved = settings.float(forKey: savedKey)
         if let d = builtinDisplay(), let setBrightness { _ = setBrightness(d, saved) }
         settings.removeObject(forKey: savedKey)
         log("restored screen (\(reason)); brightness \(saved)")
     }
+
+    /// 遠隔で起こして暗くしたときだけ戻す。頼まれて暗くしたものは、人の操作か restore の指示まで残す
+    func restoreRemoteWake(_ reason: String) {
+        if cause == .remoteWake { restore(reason) }
+    }
+}
+
+// MARK: - 外からの指示 (wakepi-screenlock darken / restore / status)
+
+// 常駐しているプロセスに分散通知で頼む。ガンマはそれを設定したプロセスが終わると OS が戻すので、
+// 呼んだコマンド自身ではなく常駐側が暗くする。指示: object = "<コマンド> <id>"、返事: object = "<id> <結果>"
+let commandNotification = Notification.Name("dev.mise.wakepi-screenlock.command")
+let replyNotification = Notification.Name("dev.mise.wakepi-screenlock.reply")
+
+/// コマンドとして呼ばれたとき: 常駐側に頼み、返事を表示して終わる
+func sendCommand(_ command: String) -> Never {
+    let center = DistributedNotificationCenter.default()
+    let id = UUID().uuidString
+    var answer: String?
+    center.addObserver(forName: replyNotification, object: nil, queue: .main) { n in
+        guard let o = n.object as? String, o.hasPrefix(id + " ") else { return }
+        answer = String(o.dropFirst(id.count + 1))
+    }
+    center.postNotificationName(commandNotification, object: "\(command) \(id)", userInfo: nil, deliverImmediately: true)
+    let deadline = Date().addingTimeInterval(3)
+    while answer == nil, Date() < deadline {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+    }
+    guard let answer else {
+        FileHandle.standardError.write(Data("wakepi-screenlock: no answer (is the launchd agent dev.mise.wakepi-screenlock running?)\n".utf8))
+        exit(2)
+    }
+    if answer.hasPrefix("error: ") {
+        FileHandle.standardError.write(Data("wakepi-screenlock: \(answer.dropFirst(7))\n".utf8))
+        exit(1)
+    }
+    print(answer)
+    exit(0)
 }
 
 // MARK: - 状態
@@ -367,7 +423,7 @@ final class StatusBar: NSObject {
     }
 }
 
-final class Controller {
+final class Controller: NSObject {
     private let statusBar = StatusBar()
     private var port: IONotificationPortRef?
     private var added: io_iterator_t = 0
@@ -457,8 +513,36 @@ final class Controller {
             self.evaluate()
         }
 
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(commandReceived(_:)), name: commandNotification, object: nil,
+            suspensionBehavior: .deliverImmediately)
+
         Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.evaluate() }
         evaluate()
+    }
+
+    @objc private func commandReceived(_ n: Notification) {
+        guard let parts = (n.object as? String)?.split(separator: " "), parts.count == 2 else { return }
+        let (command, id) = (String(parts[0]), String(parts[1]))
+        var result: String
+        switch command {
+        case "darken":
+            if let why = darkener.darken(.request) { result = "error: cannot darken (\(why))" } else { result = "dark" }
+        case "restore":
+            darkener.restore("requested")
+            result = "restored"
+        case "status":
+            switch darkener.cause {
+            case .remoteWake?: result = "dark (remote wake)"
+            case .request?: result = "dark (requested)"
+            case nil: result = darkener.isDark ? "dark" : "not dark"
+            }
+        default:
+            result = "error: unknown command \(command)"
+        }
+        log("command \(command) -> \(result)")
+        DistributedNotificationCenter.default().postNotificationName(
+            replyNotification, object: "\(id) \(result)", userInfo: nil, deliverImmediately: true)
     }
 
     private func attach(_ device: IOHIDDevice) {
@@ -480,7 +564,7 @@ final class Controller {
             wakeCheckDeadline = nil
         } else if let before = wakeCountAtSleep, count != before {
             wakeCheckDeadline = nil
-            darkener.darken()
+            darkener.darken(.remoteWake)
         }
     }
 
@@ -509,9 +593,9 @@ final class Controller {
         if let deadline = wakeCheckDeadline, Date() > deadline {
             // 回数が増えないまま締め切った: 人が起こした
             wakeCheckDeadline = nil
-            darkener.restore("woke without wakepi")
+            darkener.restoreRemoteWake("woke without wakepi")
         }
-        if state != .ready { darkener.restore("wakepi \(state.label)") }
+        if state != .ready { darkener.restoreRemoteWake("wakepi \(state.label)") }
         if state != shown {
             log("state \(shown.label) -> \(state.label)")
             shown = state
@@ -538,10 +622,18 @@ final class Controller {
     }
 }
 
-if CommandLine.arguments.dropFirst().first == "forget" {
+switch CommandLine.arguments.dropFirst().first {
+case "forget":
     deletePassword()
     print("deleted the saved password")
     exit(0)
+case let c? where ["darken", "restore", "status"].contains(c):
+    sendCommand(c)
+case let c?:
+    FileHandle.standardError.write(Data("usage: wakepi-screenlock [darken | restore | status | forget] (got \(c))\n".utf8))
+    exit(64)
+case nil:
+    break
 }
 
 let app = NSApplication.shared
