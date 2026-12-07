@@ -101,6 +101,15 @@ func readScreenRequest(path string, now time.Time) (on bool, token string, ok bo
 	return f[0] == "on", strings.Join(f, " "), true
 }
 
+// screenOnNeedsKey は「つける」の要求で Shift を送るか。Mac がスリープ中か、画面がついていると知らされていないとき。
+//
+// Mac のアプリが「ユーザーの操作あり」を宣言するだけでは、消えていたディスプレイは約 10 秒でまた消える
+// (キーやトラックパッドの操作が無いため)。USB キーボードの本物のキーなら人が触れたのと同じ扱いになり、
+// 画面はいつものディスプレイのスリープの時間までついている。
+func screenOnNeedsKey(usb, screen string) bool {
+	return usb == "suspended" || screen != "on"
+}
+
 // Mac の様子 (Mac の状態ファイル mac.json の "mac")。
 const (
 	MacOffline   = "offline"    // 疎通なし、または USB で Mac に挿さっていない
@@ -175,8 +184,8 @@ func writeMacState(path string, st MacState) error {
 // 疎通・USB の状態と合わせて /run/wakepi/mac.json に書く (変わったときと、30 秒ごと)。
 //
 // request (wakepi.conf の SCREEN_REQUEST。空なら使わない) に「on」「off」の要求が書かれたら、画面の指示
-// (CommandReport) を Mac に送る。on のとき Mac がスリープ中 (USB が suspended) なら、先に Shift で起こす。
-// このときは起こした回数を増やさないので、Mac は人が起こしたものとして画面を暗くしない。
+// (CommandReport) を Mac に送る。on のとき Mac がスリープ中か画面が消えていれば、先に Shift を送る
+// (screenOnNeedsKey)。このときは起こした回数を増やさないので、Mac は人が起こしたものとして画面を暗くしない。
 func Status(ctx context.Context, p Paths, check Checker, request string, log io.Writer) error {
 	start := time.Now()
 	var (
@@ -270,8 +279,8 @@ func Status(ctx context.Context, p Paths, check Checker, request string, log io.
 				cmd, name := ScreenDarken, "off"
 				if on {
 					cmd, name = ScreenShow, "on"
-					if udcState(p) == "suspended" {
-						fmt.Fprintf(log, "screen on requested: waking the Mac\n")
+					if usb := udcState(p); screenOnNeedsKey(usb, screen) {
+						fmt.Fprintf(log, "screen on requested: pressing Shift (usb %q, screen %q)\n", usb, screen)
 						go func() {
 							if err := tapShift(p); err != nil {
 								fmt.Fprintf(log, "screen on: %v\n", err)

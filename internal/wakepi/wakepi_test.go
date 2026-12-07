@@ -431,12 +431,30 @@ func TestReadScreenRequest(t *testing.T) {
 	}
 }
 
+func TestScreenOnNeedsKey(t *testing.T) {
+	cases := []struct {
+		usb, screen string
+		want        bool
+	}{
+		{"suspended", "", true},
+		{"configured", "off", true}, // ディスプレイがスリープしているだけでも、本物のキーでつける
+		{"configured", "", true},    // 画面の状態が届いていない
+		{"configured", "on", false},
+	}
+	for _, c := range cases {
+		if got := screenOnNeedsKey(c.usb, c.screen); got != c.want {
+			t.Errorf("screenOnNeedsKey(%q, %q) = %v, want %v", c.usb, c.screen, got, c.want)
+		}
+	}
+}
+
 func TestStatusSendsScreenCommand(t *testing.T) {
 	shortTimes(t)
 	p := fakeRoot(t)
 	os.MkdirAll(p.join("sys/class/udc/20980000.usb"), 0o755)
 	os.WriteFile(p.join("sys/class/udc/20980000.usb/state"), []byte("configured\n"), 0o644)
 	os.WriteFile(p.Report(), nil, 0o644)
+	os.WriteFile(p.Keyboard(), nil, 0o644)
 	request := filepath.Join(t.TempDir(), "mac-screen")
 	// 起動前から残っている古い要求は送らない
 	os.WriteFile(request, []byte(fmt.Sprintf("off %d\n", time.Now().Add(-time.Hour).UnixNano())), 0o644)
@@ -460,8 +478,14 @@ func TestStatusSendsScreenCommand(t *testing.T) {
 	}
 	os.WriteFile(request, []byte(fmt.Sprintf("off %d\n", time.Now().UnixNano())), 0o644)
 	waitFor(t, func() bool { return bytes.Equal(commands(), []byte{ScreenDarken}) })
+	if b, _ := os.ReadFile(p.Keyboard()); len(b) != 0 {
+		t.Errorf("消すときにキーを送った: % x", b)
+	}
 	os.WriteFile(request, []byte(fmt.Sprintf("on %d\n", time.Now().UnixNano())), 0o644)
 	waitFor(t, func() bool { return bytes.Equal(commands(), []byte{ScreenDarken, ScreenShow}) })
+	// 画面の状態が届いていない (消えているかもしれない) ので、つけるときは Shift も送る
+	shift := append(append([]byte{}, shiftTap[0]...), shiftTap[1]...)
+	waitFor(t, func() bool { b, _ := os.ReadFile(p.Keyboard()); return bytes.Equal(b, shift) })
 	time.Sleep(100 * time.Millisecond)
 	if c := commands(); len(c) != 2 {
 		t.Errorf("同じ要求を 2 度送った: %v", c)

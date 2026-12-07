@@ -105,7 +105,7 @@ Pi の `wakepi status` は疎通・USB の状態 (`/sys/class/udc/*/state`)・�
 wakepi.conf の `SCREEN_REQUEST` にファイルの場所を書くと、`wakepi status` はそこに書かれた要求 (`on <UnixNano>` / `off <UnixNano>`、30 秒より古いものは捨てる) を Mac に送る。homectl の `homekit` は「Mac の画面」スイッチを切り替えると、ここに書く。
 
 - 送り方: 状態の口の入力レポートで byte 0 = 2、byte 1 = 1 戻す / 2 消す。Mac のアプリは `wakepi-screenlock restore` / `darken` と同じことをする (戻すときは、スリープしているディスプレイもつける)。
-- `on` のとき Mac がスリープ中 (USB が suspended) なら、先に Shift で起こす。起こした回数は増やさないので、Mac は画面を暗くしない。
+- `on` のとき Mac がスリープ中 (USB が suspended) か、画面がついていると知らされていなければ、先に Shift を送る。起こした回数は増やさないので、Mac は画面を暗くしない。Mac のアプリが「ユーザーの操作あり」を宣言するだけでは、消えていたディスプレイは約 10 秒でまた消えるため (本物のキーなら、いつものディスプレイのスリープの時間までつく)。
 - Mac が 20 秒読まなければ捨てる (`off` でスリープ中のときなど)。
 
 疎通の判定は Pi だけが持つ (既定は `READY_TARGET` への `tailscale ping`。`READY_CHECK` で差し替え、終了コード 0 = OK)。Mac は Tailscale もホスト名も知らない。
